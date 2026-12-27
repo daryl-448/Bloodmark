@@ -1,0 +1,971 @@
+{
+  "meta": {
+    "date": "2026-12-26T22:47:05.961Z",
+    "cpu": "AMD Ryzen 5 3600 6-Core Processor",
+    "cores": 12,
+    "os": "linux x64 7.2.14-arch1-1",
+    "load": [
+      0.47,
+      0.49,
+      1
+    ],
+    "affinity": "0-11",
+    "blood": "blood 0.0.23 (#304e45c1, store vintage #ce5d0f30)",
+    "flowdown": "1a1bdbc1c19ecbb86d212914434cbb969047fb2a",
+    "bun": "1.4.5",
+    "runs": 3,
+    "passes": 5,
+    "engines": [
+      "live",
+      "compact",
+      "flowdown"
+    ],
+    "artifacts": {
+      "live": {
+        "wasm": "0f360c6b8999bfc40f2ec12ce2e4bce64b06e596bfd13c20b8c45041e1c6335e",
+        "adapter": "722519afc00d337854fc9bc85963aaca72a54793cec34b01fa320b826928c4e8"
+      },
+      "compact": {
+        "wasm": "a213c1aab8622da5416cee6c987cb5c9938faebf1fe8ad700e1800022cfb5f91",
+        "adapter": "722519afc00d337854fc9bc85963aaca72a54793cec34b01fa320b826928c4e8"
+      }
+    },
+    "cell": "63e228858cf9a8831009c2870c97c1e797d2bb577359d67edaf00f2c9b5340c9"
+  },
+  "streams": 45,
+  "frames": 226485,
+  "results": [
+    {
+      "scenario": "long-100k",
+      "pattern": "frame",
+      "chars": 100643,
+      "updates": 5033,
+      "hash": "64ec1420",
+      "samples": {
+        "live": [
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 125.56409099999496,
+              "msPerKb": 1.2775615709388117,
+              "p50": 0.015268999999989319,
+              "p95": 0.06521300000008523,
+              "p99": 0.12477699999999459,
+              "max": 2.235082000000034,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6829459999999017,
+              "finishMs": 0.012723999999934676,
+              "cpuMs": 429.262,
+              "liveBytes": 7836429,
+              "leftBytes": 1444494,
+              "grownBytes": 202872,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 195.5602810000011,
+                "finishMs": 0.012723999999934676,
+                "mountMs": 0.7170510000000263,
+                "nodes": 1898,
+                "p95Ms": 0.10470800000001645,
+                "maxMs": 4.396672999999964,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 118.44481599999574,
+                "finishMs": 0.03443600000002789,
+                "mountMs": 0.6829459999999017,
+                "nodes": 1898,
+                "p95Ms": 0.05890199999998913,
+                "maxMs": 2.235082000000034,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 125.56409099999496,
+                "finishMs": 0.005381000000170388,
+                "mountMs": 0.44499500000006265,
+                "nodes": 1898,
+                "p95Ms": 0.06521300000008523,
+                "maxMs": 2.041404000000057,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 135.03889399999957,
+              "msPerKb": 1.3739636880458608,
+              "p50": 0.016732000000047265,
+              "p95": 0.07189600000003793,
+              "p99": 0.1465579999999136,
+              "max": 2.182241999999974,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.7232730000000629,
+              "finishMs": 0.017442999999957465,
+              "cpuMs": 477.249,
+              "liveBytes": 7839909,
+              "leftBytes": 1476970,
+              "grownBytes": 202625,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 174.3470310000015,
+                "finishMs": 0.017442999999957465,
+                "mountMs": 0.8491820000000416,
+                "nodes": 1898,
+                "p95Ms": 0.09251499999999169,
+                "maxMs": 1.978995999999995,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 135.03889399999957,
+                "finishMs": 0.025367999999957647,
+                "mountMs": 0.7232730000000629,
+                "nodes": 1898,
+                "p95Ms": 0.07189600000003793,
+                "maxMs": 2.182241999999974,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 117.56782299999668,
+                "finishMs": 0.00719400000002679,
+                "mountMs": 0.4565860000000157,
+                "nodes": 1898,
+                "p95Ms": 0.060044000000061715,
+                "maxMs": 3.216513999999961,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 131.40120999998817,
+              "msPerKb": 1.336951790387686,
+              "p50": 0.016522000000122716,
+              "p95": 0.0673380000000634,
+              "p99": 0.12307300000009036,
+              "max": 3.6070649999999205,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6408860000000232,
+              "finishMs": 0.01862600000004022,
+              "cpuMs": 425.122,
+              "liveBytes": 7820030,
+              "leftBytes": 1483966,
+              "grownBytes": 201941,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 185.0884350000009,
+                "finishMs": 0.01862600000004022,
+                "mountMs": 1.2075820000000022,
+                "nodes": 1898,
+                "p95Ms": 0.09532100000001265,
+                "maxMs": 3.6070649999999205,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 131.33094399999743,
+                "finishMs": 0.027091000000041277,
+                "mountMs": 0.6408860000000232,
+                "nodes": 1898,
+                "p95Ms": 0.0673380000000634,
+                "maxMs": 1.8809390000000121,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 131.40120999998817,
+                "finishMs": 0.0174930000000586,
+                "mountMs": 0.44468400000005204,
+                "nodes": 1898,
+                "p95Ms": 0.06365099999993618,
+                "maxMs": 3.673610999999937,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 121.94463299998324,
+              "msPerKb": 1.2407351151295454,
+              "p50": 0.01480800000013005,
+              "p95": 0.060044000000061715,
+              "p99": 0.11254399999995712,
+              "max": 3.786344999999983,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6823549999999159,
+              "finishMs": 0.017012000000022454,
+              "cpuMs": 415.581,
+              "liveBytes": 7839077,
+              "leftBytes": 1442296,
+              "grownBytes": 202835,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 186.03485599999902,
+                "finishMs": 0.017012000000022454,
+                "mountMs": 0.6973439999999869,
+                "nodes": 1898,
+                "p95Ms": 0.0953609999999685,
+                "maxMs": 5.293554999999969,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 114.48642900000061,
+                "finishMs": 0.025929000000019187,
+                "mountMs": 0.6823549999999159,
+                "nodes": 1898,
+                "p95Ms": 0.055584999999950924,
+                "maxMs": 1.814704000000006,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 121.94463299998324,
+                "finishMs": 0.005350000000134969,
+                "mountMs": 0.4542220000000725,
+                "nodes": 1898,
+                "p95Ms": 0.060044000000061715,
+                "maxMs": 3.786344999999983,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 127.54845399999999,
+              "msPerKb": 1.2977516260047892,
+              "p50": 0.01551900000004025,
+              "p95": 0.06207800000015595,
+              "p99": 0.11663100000009763,
+              "max": 2.9321650000000545,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6732279999999946,
+              "finishMs": 0.016821999999933723,
+              "cpuMs": 449.488,
+              "liveBytes": 7838596,
+              "leftBytes": 1479802,
+              "grownBytes": 201861,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 181.27463399999584,
+                "finishMs": 0.016821999999933723,
+                "mountMs": 0.8439920000000143,
+                "nodes": 1898,
+                "p95Ms": 0.09351699999996299,
+                "maxMs": 2.9321650000000545,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 124.00945800000011,
+                "finishMs": 0.030348000000003594,
+                "mountMs": 0.6732279999999946,
+                "nodes": 1898,
+                "p95Ms": 0.06128599999999551,
+                "maxMs": 2.267543000000046,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 127.54845399999999,
+                "finishMs": 0.005420999999842024,
+                "mountMs": 0.4410370000000512,
+                "nodes": 1898,
+                "p95Ms": 0.06207800000015595,
+                "maxMs": 3.2798649999999725,
+                "timedOut": false
+              }
+            ]
+          }
+        ],
+        "compact": [
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 127.84175899999389,
+              "msPerKb": 1.3007358804486526,
+              "p50": 0.015670000000000073,
+              "p95": 0.0637210000001005,
+              "p99": 0.12289299999997638,
+              "max": 2.9610599999998612,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6707230000000663,
+              "finishMs": 0.017572999999970307,
+              "cpuMs": 398.218,
+              "liveBytes": 7831494,
+              "leftBytes": 1482615,
+              "grownBytes": 203556,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 176.34671199999838,
+                "finishMs": 0.017572999999970307,
+                "mountMs": 0.8113900000000172,
+                "nodes": 1898,
+                "p95Ms": 0.09335699999996905,
+                "maxMs": 7.263843999999949,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 127.84175899999389,
+                "finishMs": 0.02326400000004014,
+                "mountMs": 0.6707230000000663,
+                "nodes": 1898,
+                "p95Ms": 0.0637210000001005,
+                "maxMs": 2.5839829999999893,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 123.99616300001162,
+                "finishMs": 0.005971000000045024,
+                "mountMs": 0.4476689999999053,
+                "nodes": 1898,
+                "p95Ms": 0.06313000000000102,
+                "maxMs": 2.9610599999998612,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 130.32783300000017,
+              "msPerKb": 1.3260306329501323,
+              "p50": 0.015940999999997985,
+              "p95": 0.06784899999991012,
+              "p99": 0.12073899999995774,
+              "max": 2.4302020000000084,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6440320000000384,
+              "finishMs": 0.01999799999998686,
+              "cpuMs": 427.835,
+              "liveBytes": 7837925,
+              "leftBytes": 1479580,
+              "grownBytes": 202911,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 182.35107199999766,
+                "finishMs": 0.01675199999999677,
+                "mountMs": 0.8615450000000351,
+                "nodes": 1898,
+                "p95Ms": 0.09639299999997775,
+                "maxMs": 2.975287000000094,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 130.32783300000017,
+                "finishMs": 0.027522999999973763,
+                "mountMs": 0.6440320000000384,
+                "nodes": 1898,
+                "p95Ms": 0.06784899999991012,
+                "maxMs": 1.9200329999999894,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 127.26649400000588,
+                "finishMs": 0.01999799999998686,
+                "mountMs": 0.45453299999985575,
+                "nodes": 1898,
+                "p95Ms": 0.06444200000009914,
+                "maxMs": 2.4302020000000084,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 133.24318599999822,
+              "msPerKb": 1.3556931178919367,
+              "p50": 0.016922000000022308,
+              "p95": 0.06994299999996656,
+              "p99": 0.13239200000009532,
+              "max": 3.331452000000013,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6053289999999834,
+              "finishMs": 0.016030000000000655,
+              "cpuMs": 432.265,
+              "liveBytes": 7837699,
+              "leftBytes": 1479026,
+              "grownBytes": 203309,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 196.96791100000013,
+                "finishMs": 0.016030000000000655,
+                "mountMs": 1.1358050000000048,
+                "nodes": 1898,
+                "p95Ms": 0.10447800000008556,
+                "maxMs": 3.331452000000013,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 133.24318599999822,
+                "finishMs": 0.0255490000000691,
+                "mountMs": 0.6053289999999834,
+                "nodes": 1898,
+                "p95Ms": 0.06994299999996656,
+                "maxMs": 2.20934299999999,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 116.87408300000357,
+                "finishMs": 0.006131999999979598,
+                "mountMs": 0.4608740000001035,
+                "nodes": 1898,
+                "p95Ms": 0.05794999999989159,
+                "maxMs": 3.4926490000000285,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 126.98393100000385,
+              "msPerKb": 1.2920078430094883,
+              "p50": 0.016150000000038744,
+              "p95": 0.062057999999979074,
+              "p99": 0.11187200000006214,
+              "max": 3.0058740000000626,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.63565600000004,
+              "finishMs": 0.016251000000011118,
+              "cpuMs": 415.168,
+              "liveBytes": 7834886,
+              "leftBytes": 1483363,
+              "grownBytes": 204168,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 170.98145299999817,
+                "finishMs": 0.016251000000011118,
+                "mountMs": 0.815257000000031,
+                "nodes": 1898,
+                "p95Ms": 0.08591300000000501,
+                "maxMs": 2.9367930000000797,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 126.98393100000385,
+                "finishMs": 0.024286999999958425,
+                "mountMs": 0.63565600000004,
+                "nodes": 1898,
+                "p95Ms": 0.062057999999979074,
+                "maxMs": 3.0058740000000626,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 122.01434799999947,
+                "finishMs": 0.005681000000095082,
+                "mountMs": 0.42432499999995343,
+                "nodes": 1898,
+                "p95Ms": 0.05766900000003261,
+                "maxMs": 6.349198999999999,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "live",
+              "version": "Blood 0.0.23",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 128.94036300000403,
+              "msPerKb": 1.3119137119521886,
+              "p50": 0.01598999999998796,
+              "p95": 0.0669470000000274,
+              "p99": 0.1321500000000242,
+              "max": 2.2059370000001763,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6184329999999818,
+              "finishMs": 0.023253999999951702,
+              "cpuMs": 421.199,
+              "liveBytes": 7839050,
+              "leftBytes": 1476283,
+              "grownBytes": 202796,
+              "nodes": 1898
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 198.44614999999817,
+                "finishMs": 0.02522800000008374,
+                "mountMs": 0.7732679999999732,
+                "nodes": 1898,
+                "p95Ms": 0.10724400000003698,
+                "maxMs": 4.168139999999994,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 128.94036300000403,
+                "finishMs": 0.023253999999951702,
+                "mountMs": 0.6184329999999818,
+                "nodes": 1898,
+                "p95Ms": 0.0669470000000274,
+                "maxMs": 1.6053459999999404,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 122.89539899999772,
+                "finishMs": 0.0053699999998571,
+                "mountMs": 0.4351759999999558,
+                "nodes": 1898,
+                "p95Ms": 0.06328999999982443,
+                "maxMs": 2.2059370000001763,
+                "timedOut": false
+              }
+            ]
+          }
+        ],
+        "flowdown": [
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "flowdown",
+              "version": "0.13.1",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 366.4591149999851,
+              "msPerKb": 3.728566654014534,
+              "p50": 0.05261000000018612,
+              "p95": 0.14979399999992893,
+              "p99": 0.33363299999996343,
+              "max": 5.5330000000000155,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.5811120000000756,
+              "finishMs": 0.16855900000018664,
+              "cpuMs": 942.111,
+              "liveBytes": 14195241,
+              "leftBytes": 1849024,
+              "grownBytes": 289492,
+              "nodes": 2276
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 489.56889200000103,
+                "finishMs": 0.16468200000008437,
+                "mountMs": 0.8671860000000038,
+                "nodes": 2276,
+                "p95Ms": 0.22054900000000544,
+                "maxMs": 5.5330000000000155,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 359.4984219999935,
+                "finishMs": 0.16855900000018664,
+                "mountMs": 0.43021599999997306,
+                "nodes": 2276,
+                "p95Ms": 0.14979399999992893,
+                "maxMs": 3.9787900000001173,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 366.4591149999851,
+                "finishMs": 0.209697999999662,
+                "mountMs": 0.5811120000000756,
+                "nodes": 2276,
+                "p95Ms": 0.1475399999999354,
+                "maxMs": 5.679016999999931,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "flowdown",
+              "version": "0.13.1",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 335.50295100000085,
+              "msPerKb": 3.4136007653190075,
+              "p50": 0.05026500000008127,
+              "p95": 0.13440499999978783,
+              "p99": 0.2934669999999642,
+              "max": 3.684101000000055,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6095470000000205,
+              "finishMs": 0.16543400000000474,
+              "cpuMs": 849.802,
+              "liveBytes": 14204742,
+              "leftBytes": 1837868,
+              "grownBytes": 277112,
+              "nodes": 2276
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 444.8541379999987,
+                "finishMs": 0.2022940000000517,
+                "mountMs": 0.8534099999999967,
+                "nodes": 2276,
+                "p95Ms": 0.20115199999997913,
+                "maxMs": 3.684101000000055,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 335.50295100000085,
+                "finishMs": 0.15615600000000995,
+                "mountMs": 0.6095470000000205,
+                "nodes": 2276,
+                "p95Ms": 0.13440499999978783,
+                "maxMs": 3.194300999999996,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 331.84094599999753,
+                "finishMs": 0.16543400000000474,
+                "mountMs": 0.5804520000001503,
+                "nodes": 2276,
+                "p95Ms": 0.1337940000000799,
+                "maxMs": 6.122690000000148,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "flowdown",
+              "version": "0.13.1",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 362.9650689999853,
+              "msPerKb": 3.6930162123146664,
+              "p50": 0.05427299999996649,
+              "p95": 0.14690900000005058,
+              "p99": 0.3296649999999772,
+              "max": 4.709096000000045,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6459059999999681,
+              "finishMs": 0.18202499999995325,
+              "cpuMs": 872.215,
+              "liveBytes": 14182855,
+              "leftBytes": 1841536,
+              "grownBytes": 277184,
+              "nodes": 2276
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 497.0541919999958,
+                "finishMs": 0.18202499999995325,
+                "mountMs": 0.9971820000000093,
+                "nodes": 2276,
+                "p95Ms": 0.2303070000000389,
+                "maxMs": 4.709096000000045,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 362.9650689999853,
+                "finishMs": 0.17955099999994673,
+                "mountMs": 0.6459059999999681,
+                "nodes": 2276,
+                "p95Ms": 0.14690900000005058,
+                "maxMs": 4.443823000000066,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 359.8775910000038,
+                "finishMs": 0.18693499999972119,
+                "mountMs": 0.593567000000121,
+                "nodes": 2276,
+                "p95Ms": 0.14217899999994188,
+                "maxMs": 5.926516999999876,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "flowdown",
+              "version": "0.13.1",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 350.48843400000146,
+              "msPerKb": 3.5660717229812455,
+              "p50": 0.05223900000009962,
+              "p95": 0.14367300000003524,
+              "p99": 0.3151380000001609,
+              "max": 3.1641839999999775,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.6265180000000328,
+              "finishMs": 0.1710440000001654,
+              "cpuMs": 897.475,
+              "liveBytes": 14184264,
+              "leftBytes": 1860974,
+              "grownBytes": 279610,
+              "nodes": 2276
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 463.43268300000204,
+                "finishMs": 0.16216799999995146,
+                "mountMs": 0.8665640000000394,
+                "nodes": 2276,
+                "p95Ms": 0.20408800000006977,
+                "maxMs": 4.3178139999999985,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 350.48843400000146,
+                "finishMs": 0.1840589999999338,
+                "mountMs": 0.6265180000000328,
+                "nodes": 2276,
+                "p95Ms": 0.14367300000003524,
+                "maxMs": 2.494293000000198,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 343.3179550000068,
+                "finishMs": 0.1710440000001654,
+                "mountMs": 0.5711240000000544,
+                "nodes": 2276,
+                "p95Ms": 0.133654000000206,
+                "maxMs": 3.1641839999999775,
+                "timedOut": false
+              }
+            ]
+          },
+          {
+            "row": {
+              "scenario": "long-100k",
+              "pattern": "frame",
+              "renderer": "flowdown",
+              "version": "0.13.1",
+              "chars": 100643,
+              "updates": 5033,
+              "drawnShare": 100,
+              "timedOut": false,
+              "totalMs": 330.7191329999898,
+              "msPerKb": 3.3649274384904024,
+              "p50": 0.04930400000012014,
+              "p95": 0.13346299999989242,
+              "p99": 0.2900200000001405,
+              "max": 3.9023750000000064,
+              "overFrame": 0,
+              "overLongTask": 0,
+              "mountMs": 0.608744999999999,
+              "finishMs": 0.19403799999997773,
+              "cpuMs": 853.23,
+              "liveBytes": 14198203,
+              "leftBytes": 1875393,
+              "grownBytes": 274342,
+              "nodes": 2276
+            },
+            "runs": [
+              {
+                "updates": 5033,
+                "totalMs": 456.36147899999895,
+                "finishMs": 0.19403799999997773,
+                "mountMs": 0.8727860000000192,
+                "nodes": 2276,
+                "p95Ms": 0.19838699999996834,
+                "maxMs": 3.9023750000000064,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 330.7191329999898,
+                "finishMs": 0.15446300000007795,
+                "mountMs": 0.608744999999999,
+                "nodes": 2276,
+                "p95Ms": 0.13346299999989242,
+                "maxMs": 3.388350000000173,
+                "timedOut": false
+              },
+              {
+                "updates": 5033,
+                "totalMs": 325.96240000000284,
+                "finishMs": 0.3242659999998523,
+                "mountMs": 0.5692410000001473,
+                "nodes": 2276,
+                "p95Ms": 0.12934499999983018,
+                "maxMs": 5.4352040000001125,
+                "timedOut": false
+              }
+            ]
+          }
+        ]
+      },
+      "medians": {
+        "live": {
+          "totalMs": 127.54845399999999,
+          "p95": 0.06521300000008523,
+          "max": 2.9321650000000545,
+          "mountMs": 0.6823549999999159,
+          "finishMs": 0.017012000000022454,
+          "nodes": 1898,
+          "minMs": 121.94463299998324,
+          "maxMs": 135.03889399999957
+        },
+        "compact": {
+          "totalMs": 128.94036300000403,
+          "p95": 0.0669470000000274,
+          "max": 2.9610599999998612,
+          "mountMs": 0.63565600000004,
+          "finishMs": 0.017572999999970307,
+          "nodes": 1898,
+          "minMs": 126.98393100000385,
+          "maxMs": 133.24318599999822
+        },
+        "flowdown": {
+          "totalMs": 350.48843400000146,
+          "p95": 0.14367300000003524,
+          "max": 3.9023750000000064,
+          "mountMs": 0.6095470000000205,
+          "finishMs": 0.1710440000001654,
+          "nodes": 2276,
+          "minMs": 330.7191329999898,
+          "maxMs": 366.4591149999851
+        }
+      }
+    }
+  ]
+}

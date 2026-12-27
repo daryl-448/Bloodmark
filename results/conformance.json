@@ -1,0 +1,352 @@
+{
+  "commonmark": {
+    "bloodmark": {
+      "total": 652,
+      "exact": 652,
+      "normalized": 652,
+      "discrepancies": []
+    },
+    "md4c": {
+      "total": 652,
+      "exact": 598,
+      "normalized": 652,
+      "discrepancies": []
+    },
+    "flowdown": {
+      "total": 652,
+      "exact": 652,
+      "normalized": 652,
+      "discrepancies": []
+    }
+  },
+  "gfm": {
+    "bloodmark": {
+      "total": 24,
+      "exact": 24,
+      "normalized": 24,
+      "discrepancies": []
+    },
+    "md4c": {
+      "total": 24,
+      "exact": 18,
+      "normalized": 19,
+      "discrepancies": [
+        200,
+        203,
+        279,
+        280,
+        652
+      ]
+    },
+    "flowdown": {
+      "total": 24,
+      "exact": 24,
+      "normalized": 24,
+      "discrepancies": []
+    }
+  },
+  "gfm-full": {
+    "bloodmark": {
+      "total": 672,
+      "exact": 654,
+      "normalized": 654,
+      "discrepancies": [
+        140,
+        141,
+        142,
+        145,
+        147,
+        398,
+        426,
+        434,
+        435,
+        436,
+        473,
+        474,
+        475,
+        477,
+        614,
+        616,
+        619,
+        620
+      ]
+    },
+    "md4c": {
+      "total": 672,
+      "exact": 600,
+      "normalized": 655,
+      "discrepancies": [
+        200,
+        203,
+        279,
+        280,
+        398,
+        426,
+        434,
+        435,
+        436,
+        473,
+        474,
+        475,
+        477,
+        616,
+        619,
+        620,
+        652
+      ]
+    },
+    "flowdown": {
+      "total": 672,
+      "exact": 654,
+      "normalized": 654,
+      "discrepancies": [
+        140,
+        141,
+        142,
+        145,
+        147,
+        398,
+        426,
+        434,
+        435,
+        436,
+        473,
+        474,
+        475,
+        477,
+        614,
+        616,
+        619,
+        620
+      ]
+    }
+  },
+  "extensions": {
+    "bloodmark": {
+      "total": 29,
+      "exact": 26,
+      "normalized": 29,
+      "discrepancies": []
+    },
+    "md4c": {
+      "total": 29,
+      "exact": 14,
+      "normalized": 16,
+      "discrepancies": [
+        7,
+        9,
+        11,
+        16,
+        18,
+        19,
+        22,
+        23,
+        24,
+        25,
+        28,
+        29,
+        30
+      ]
+    },
+    "flowdown": {
+      "total": 29,
+      "exact": 26,
+      "normalized": 29,
+      "discrepancies": []
+    }
+  },
+  "bare": {
+    "bloodmark": {
+      "total": 31,
+      "exact": 31,
+      "normalized": 31,
+      "discrepancies": []
+    },
+    "md4c": {
+      "total": 31,
+      "exact": 15,
+      "normalized": 15,
+      "discrepancies": [
+        7,
+        8,
+        9,
+        10,
+        16,
+        17,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28
+      ]
+    },
+    "flowdown": {
+      "total": 31,
+      "exact": 31,
+      "normalized": 31,
+      "discrepancies": []
+    }
+  },
+  "md4c-core": {
+    "bloodmark": {
+      "total": 115,
+      "exact": 81,
+      "normalized": 113,
+      "discrepancies": [
+        "regressions#30",
+        "regressions#99"
+      ]
+    },
+    "md4c": {
+      "total": 115,
+      "exact": 93,
+      "normalized": 115,
+      "discrepancies": []
+    },
+    "flowdown": {
+      "total": 115,
+      "exact": 75,
+      "normalized": 107,
+      "discrepancies": [
+        "regressions#30",
+        "regressions#54",
+        "regressions#55",
+        "regressions#83",
+        "regressions#90",
+        "regressions#95",
+        "regressions#99",
+        "regressions#128"
+      ]
+    }
+  },
+  "md4c-links": {
+    "bloodmark": {
+      "total": 31,
+      "exact": 19,
+      "normalized": 20,
+      "discrepancies": [
+        "spec-permissive-autolinks#3",
+        "spec-permissive-autolinks#4",
+        "spec-permissive-autolinks#5",
+        "spec-permissive-autolinks#8",
+        "spec-permissive-autolinks#12",
+        "spec-permissive-autolinks#24",
+        "spec-permissive-autolinks#25",
+        "spec-permissive-autolinks#26",
+        "spec-permissive-autolinks#29",
+        "spec-permissive-autolinks#31",
+        "spec-permissive-autolinks#33"
+      ]
+    },
+    "md4c": {
+      "total": 31,
+      "exact": 31,
+      "normalized": 31,
+      "discrepancies": []
+    },
+    "flowdown": {
+      "total": 31,
+      "exact": 19,
+      "normalized": 20,
+      "discrepancies": [
+        "spec-permissive-autolinks#3",
+        "spec-permissive-autolinks#4",
+        "spec-permissive-autolinks#5",
+        "spec-permissive-autolinks#8",
+        "spec-permissive-autolinks#12",
+        "spec-permissive-autolinks#24",
+        "spec-permissive-autolinks#25",
+        "spec-permissive-autolinks#26",
+        "spec-permissive-autolinks#29",
+        "spec-permissive-autolinks#31",
+        "spec-permissive-autolinks#33"
+      ]
+    }
+  },
+  "md4c-extensions": {
+    "bloodmark": {
+      "total": 74,
+      "exact": 37,
+      "normalized": 48,
+      "discrepancies": [
+        "regressions#2",
+        "regressions#6",
+        "regressions#7",
+        "regressions#23",
+        "regressions#105",
+        "spec-tables#12",
+        "spec-tasklists#1",
+        "spec-tasklists#2",
+        "spec-tasklists#3",
+        "spec-tasklists#4",
+        "spec-tasklists#5",
+        "spec-footnotes#1",
+        "spec-footnotes#2",
+        "spec-footnotes#3",
+        "spec-footnotes#4",
+        "spec-footnotes#8",
+        "spec-footnotes#9",
+        "spec-footnotes#10",
+        "spec-footnotes#11",
+        "spec-footnotes#12",
+        "spec-footnotes#13",
+        "spec-footnotes#19",
+        "spec-footnotes#23",
+        "spec-footnotes#26",
+        "spec-footnotes#27",
+        "spec-footnotes#28"
+      ]
+    },
+    "md4c": {
+      "total": 74,
+      "exact": 57,
+      "normalized": 68,
+      "discrepancies": [
+        "regressions#23",
+        "spec-tasklists#1",
+        "spec-tasklists#2",
+        "spec-tasklists#3",
+        "spec-tasklists#4",
+        "spec-tasklists#5"
+      ]
+    },
+    "flowdown": {
+      "total": 74,
+      "exact": 37,
+      "normalized": 48,
+      "discrepancies": [
+        "regressions#2",
+        "regressions#6",
+        "regressions#7",
+        "regressions#23",
+        "regressions#105",
+        "spec-tables#12",
+        "spec-tasklists#1",
+        "spec-tasklists#2",
+        "spec-tasklists#3",
+        "spec-tasklists#4",
+        "spec-tasklists#5",
+        "spec-footnotes#1",
+        "spec-footnotes#2",
+        "spec-footnotes#3",
+        "spec-footnotes#4",
+        "spec-footnotes#8",
+        "spec-footnotes#9",
+        "spec-footnotes#10",
+        "spec-footnotes#11",
+        "spec-footnotes#12",
+        "spec-footnotes#13",
+        "spec-footnotes#19",
+        "spec-footnotes#23",
+        "spec-footnotes#26",
+        "spec-footnotes#27",
+        "spec-footnotes#28"
+      ]
+    }
+  }
+}

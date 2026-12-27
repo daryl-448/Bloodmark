@@ -1,0 +1,183 @@
+namespace bloodmark
+
+// Match the open containers against this line, stopping at the first
+// unmatched prefix. A paragraph can still continue lazily at that point.
+priv fn match_prefixes(d: [u8], b: Blocks, mut cur: Cursor) -> u64 {
+    let depth: u64 = 0
+    let at = indent(d, cur)
+    for f in b.frames {
+        if f.mark == '>' {
+            if at.col - cur.col >= 4 || at.pos == d.len() || d[at.pos] != '>' { break }
+            cur = after_quote(d, at)
+            at = indent(d, cur)
+        } else {
+            if at.pos < d.len() && f.blank && f.empty { break }
+            if at.pos != d.len() && at.col - cur.col < f.indent { break }
+            cur = consume_indent(d, cur, f.indent)
+        }
+        depth += 1
+    }
+    depth
+}
+
+priv fn mark_blank(mut b: Blocks) {
+    if !b.frames.is_empty() {
+        let top = b.frames.len() - 1
+        if b.frames[top].list != NONE { b.frames[top].blank = true }
+    }
+}
+
+priv fn continue_verbatim(d: [u8], cur: Cursor, at: Cursor, gfm: bool, mut b: Blocks) -> bool {
+    let blank = at.pos == d.len()
+    let width = at.col - cur.col
+    match b.leaf.kind {
+        .Fence => {
+            let mark = b.leaf.fence
+            if width < 4 && !blank && d[at.pos] == mark {
+                let end = run_end(d, at.pos, mark)
+                if end - at.pos >= b.leaf.length && skip_space(d, end) == d.len() {
+                    let _ = end_leaf(mut b, gfm, 0)
+                    return true
+                }
+            }
+            append_line(d, consume_indent(d, cur, b.leaf.indent), mut b.text)
+            true
+        },
+        .Indented => {
+            if !blank && width < 4 {
+                let _ = end_leaf(mut b, gfm, 0)
+                return false
+            }
+            append_line(d, consume_indent(d, cur, 4), mut b.text)
+            if !blank { b.leaf.last_content = b.text.len() }
+            true
+        },
+        .Html => {
+            if blank && b.leaf.html is .Blank | .Tag {
+                let _ = end_leaf(mut b, gfm, 0)
+                return false
+            }
+            append_line(d, cur, mut b.text)
+            if html_done(d, b.leaf.html) { let _ = end_leaf(mut b, gfm, 0) }
+            true
+        },
+        _ => false
+    }
+}
+
+priv fn append_para(d: [u8], mut b: Blocks) {
+    b.text.push_byte('\n')
+    b.leaf.last_line = b.text.len()
+    b.text.push_bytes(d)
+}
+
+priv fn parse_line(d: [u8], gfm: bool, mut b: Blocks) {
+    // Once a physical blank has closed any unmarked quotes, more blanks
+    // cannot change the open list stack. Avoid depth * blank-line scans.
+    if b.blank_line && skip_space(d, 0) == d.len() { return }
+    b.blank_line = false
+    let cur = Cursor {}
+    let depth = if b.frames.is_empty() { 0 } else { match_prefixes(d, b, mut cur) }
+    let rule_skip = NONE
+    let sibling = false
+    let at = indent(d, cur)
+    if depth < b.frames.len() {
+        let kind = if at.pos < d.len() && at.col - cur.col < 4 {
+            classify(d[at.pos..], gfm, mut rule_skip)
+        } else { Start.Text }
+        let frame = b.frames[depth]
+        if kind is .List(m) && frame.mark == m.mark {
+            sibling = true
+        } else if at.pos < d.len() && b.leaf.kind is .Paragraph && !interrupts(kind)
+            && !(kind is .List(_)) {
+            append_para(d[at.pos..], mut b)
+            return
+        }
+        close_to(mut b, if sibling { depth + 1 } else { depth }, gfm)
+        rule_skip = NONE
+    } else if b.leaf.kind is .Fence | .Html | .Indented {
+        if continue_verbatim(d, cur, at, gfm, mut b) { return }
+    }
+    if at.pos == d.len() {
+        let _ = end_leaf(mut b, gfm, 0)
+        mark_blank(mut b)
+        b.blank_line = skip_space(d, 0) == d.len()
+        return
+    }
+    while at.pos < d.len() {
+        let width = at.col - cur.col
+        let rest = d[at.pos..]
+        if b.leaf.kind is .Paragraph && width < 4 {
+            let level = setext(rest)
+            if level > 0 {
+                if end_leaf(mut b, gfm, level) { return }
+                // Definitions alone cannot become a heading. A dashed
+                // underline may still stand on its own as a thematic break.
+                if level == 2 && run_end(rest, 1, '-') >= 3 {
+                    b.events.push(.Rule)
+                    return
+                }
+                b.leaf = Leaf { kind: .Paragraph, start: b.text.len(), last_line: b.text.len() }
+                b.text.push_bytes(rest)
+                return
+            } else if gfm && table_separator(b.text.view_range(b.leaf.last_line, b.text.len()), rest) {
+                if b.leaf.last_line > b.leaf.start {
+                    let prefix = Span { start: b.leaf.start, end: b.leaf.last_line - 1 }
+                    let _ = end_paragraph(mut b, gfm, 0, prefix)
+                }
+                b.leaf.start = b.leaf.last_line
+                b.leaf.kind = .Table
+                append_para(rest, mut b)
+                return
+            }
+        }
+        let kind = if width >= 4 { Start.Text } else { classify(rest, gfm, mut rule_skip) }
+        if b.leaf.kind is .Paragraph | .Table {
+            if !interrupts(kind) {
+                append_para(rest, mut b)
+                return
+            }
+            let _ = end_leaf(mut b, gfm, 0)
+        }
+        // An interrupt can close a container and open a new root on the
+        // same line. Its bytes are needed only for the new root.
+        if b.frames.is_empty() { b.restart_event = b.events.len() }
+        if !sibling { next_child(mut b) }
+        let start = b.text.len()
+        if width >= 4 {
+            append_line(d, consume_indent(d, cur, 4), mut b.text)
+            b.leaf = Leaf { kind: .Indented, start, last_content: b.text.len() }
+            return
+        }
+        match kind {
+            .Quote => {
+                b.events.push(.Quote)
+                b.frames.push(Frame { mark: '>' })
+                cur = after_quote(d, at)
+            },
+            .List(m) => {
+                cur = open_item(d, cur, at, m, sibling, mut b)
+                sibling = false
+            },
+            .Note(end) => {
+                open_note(rest[2..end], mut b)
+                cur = indent(d, Cursor { pos: at.pos + end + 2, col: at.col + end + 2 })
+            },
+            .Atx(level) => { atx(rest, level, mut b); return },
+            .Rule => { b.events.push(.Rule); return },
+            .Fence(length) => { open_fence(rest, length, width, mut b); return },
+            .Html(h) => {
+                b.leaf = Leaf { kind: .Html, start, html: h }
+                append_line(d, cur, mut b.text)
+                if html_done(rest, h) { let _ = end_leaf(mut b, gfm, 0) }
+                return
+            },
+            .Text => {
+                b.leaf = Leaf { kind: .Paragraph, start, last_line: start }
+                b.text.push_bytes(rest)
+                return
+            }
+        }
+        at = indent(d, cur)
+    }
+}

@@ -1,0 +1,170 @@
+namespace bloodmark
+
+@derive(Copy)
+priv enum Flank { Space, Punct, Word }
+
+priv fn flank(d: [u8], i: u64) -> Flank {
+    if i >= d.len() { return .Space }
+    let c = d[i]
+    if c < 128 {
+        if white(c) || c == 12 { return .Space }
+        return if punct(c) { .Punct } else { .Word }
+    }
+    let decoded = d.decode_utf8_at(i) ?? return .Word
+    if std.text.is_whitespace(decoded.c) { return .Space }
+    if unicode_punct(decoded.c) { .Punct } else { .Word }
+}
+
+@derive(Copy)
+priv struct Delimiter {
+    mark: u8
+    length: u64
+    free: u64
+    opens: bool
+    closes: bool
+    first_close: u64 = 0
+    stop_close: u64 = 0
+    last_open: u64 = NONE
+    previous: u64 = 0
+}
+
+@derive(Copy)
+priv struct Pair {
+    count: u64
+    prev: u64
+}
+
+priv fn delimiter(d: [u8], start: u64, end: u64) -> Delimiter {
+    let c = d[start]
+    let length = end - start
+    let before = start
+    while before > 0 {
+        before -= 1
+        if (d[before] & 0xC0) != 0x80 { break }
+    }
+    let a = if start == 0 { Flank.Space } else { flank(d, before) }
+    let b = flank(d, end)
+    let left = !(b is .Space) && (!(b is .Punct) || !(a is .Word))
+    let right = !(a is .Space) && (!(a is .Punct) || !(b is .Word))
+    let opens = left && (c != '_' || !right || a is .Punct)
+    let closes = right && (c != '_' || !left || b is .Punct)
+    Delimiter { mark: c, length, free: length, opens, closes }
+}
+
+priv fn compatible(a: Delimiter, b: Delimiter) -> bool {
+    if a.mark != b.mark { return false }
+    if a.mark == '~' { return a.length == b.length }
+    // CommonMark's rule of three refers to the original run lengths.
+    !(a.closes || b.opens) || (a.length + b.length) % 3 != 0
+        || (a.length % 3 == 0 && b.length % 3 == 0)
+}
+
+// Runs in one class are interchangeable for the rule of three. Each head
+// stores a one-based position in the nesting stack, zero for an empty class.
+priv struct Openers {
+    heads: [u64; 14] = [0; 14]
+}
+
+priv fn opener_class(mark: Delimiter) -> u64 {
+    if mark.mark == '~' { return 12 + mark.length - 1 }
+    let base: u64 = if mark.mark == '*' { 0 } else { 6 }
+    base + (if mark.closes { 3 } else { 0 }) + mark.length % 3
+}
+
+priv fn nearest(s: Inlines, active: Openers, bottom: u64, next: Delimiter) -> u64 {
+    let top = s.stack.len()
+    if top <= bottom { return 0 }
+    if compatible(s.marks[s.stack[top - 1]], next) { return top }
+    if next.mark == '~' { return active.heads[opener_class(next)] }
+    let base: u64 = if next.mark == '*' { 0 } else { 6 }
+    let best = bottom
+    for n in base..base + 6 {
+        let pos = active.heads[n]
+        if pos > best && compatible(s.marks[s.stack[pos - 1]], next) { best = pos }
+    }
+    best
+}
+
+priv fn discard(mut s: Inlines, mut active: Openers, keep: u64) {
+    while s.stack.len() > keep {
+        let index = s.stack.pop() ?? break
+        let mark = s.marks[index]
+        active.heads[opener_class(mark)] = mark.previous
+    }
+}
+
+// Resolved links form boundaries. A failed bracket is just text, so it
+// must not stop a later delimiter matching an earlier opener.
+priv fn resolve_marks(mut s: Inlines) {
+    let bottom: u64 = 0
+    let active = Openers {}
+    for token in s.tokens {
+        match token.kind {
+            .Link(k) => {
+                s.links[k].outer = bottom
+                bottom = s.stack.len()
+            },
+            .End(k) => {
+                discard(mut s, mut active, bottom)
+                bottom = s.links[k].outer
+            },
+            .Mark(k) => {
+                let next = s.marks[k]
+                next.first_close = s.pairs.len()
+                if next.closes {
+                    while next.free > 0 {
+                        let j = nearest(s, active, bottom, next)
+                        if j <= bottom { break }
+                        let index = s.stack[j - 1]
+                        let open = s.marks[index]
+                        let count = std.num.min(open.free, next.free)
+                        next.free -= count
+                        open.free -= count
+                        let prev = open.last_open
+                        open.last_open = s.pairs.len()
+                        s.pairs.push(Pair { count, prev })
+                        s.marks[index] = open
+                        discard(mut s, mut active, if open.free > 0 { j } else { j - 1 })
+                    }
+                }
+                next.stop_close = s.pairs.len()
+                if next.free > 0 && next.opens {
+                    let class = opener_class(next)
+                    next.previous = active.heads[class]
+                    s.stack.push(k)
+                    active.heads[class] = s.stack.len()
+                }
+                s.marks[k] = next
+            },
+            _ => ()
+        }
+    }
+    s.stack.clear()
+}
+
+priv fn write_mark(mark: Delimiter, pairs: [Pair], plain: bool, mut out: std.bytes.Bytes) {
+    if !plain {
+        for i in mark.first_close..mark.stop_close {
+            let count = pairs[i].count
+            if mark.mark == '~' {
+                out.push_str("</del>")
+            } else {
+                for _ in 0..(count / 2) { out.push_str("</strong>") }
+                if count % 2 != 0 { out.push_str("</em>") }
+            }
+        }
+    }
+    if mark.free > 0 { out.resize(out.len() + mark.free, mark.mark) }
+    if plain { return }
+    let i = mark.last_open
+    while i != NONE {
+        let count = pairs[i].count
+        if mark.mark == '~' {
+            out.push_str("<del>")
+        } else {
+            if count % 2 != 0 { out.push_str("<em>") }
+            for _ in 0..(count / 2) { out.push_str("<strong>") }
+        }
+        i = pairs[i].prev
+    }
+}

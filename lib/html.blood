@@ -1,0 +1,183 @@
+namespace bloodmark
+
+@derive(Copy, Eq)
+priv enum HtmlEnd {
+    None
+    Raw
+    Comment
+    Processing
+    Declaration
+    Cdata
+    Blank
+    Tag
+}
+
+priv fn tag_name_end(d: [u8], start: u64) -> u64 {
+    let i = start
+    if i >= d.len() || !std.text.is_ascii_alpha(d[i]) { return start }
+    while i < d.len() && (std.text.is_ascii_alnum(d[i]) || d[i] == '-') { i += 1 }
+    i
+}
+
+priv fn attr_first(c: u8) -> bool {
+    std.text.is_ascii_alpha(c) || c == '_' || c == ':'
+}
+
+// Match only a complete CommonMark tag, not arbitrary text between < and >.
+priv fn tag_end(d: [u8]) -> u64 {
+    if d.len() < 3 { return 0 }
+    let closing = d[1] == '/'
+    let start: u64 = if closing { 2 } else { 1 }
+    let i = tag_name_end(d, start)
+    if i == start { return 0 }
+    while i < d.len() {
+        let from = i
+        i = skip_white(d, i)
+        if i >= d.len() { return 0 }
+        if d[i] == '>' { return i + 1 }
+        if closing { return 0 }
+        if d[i] == '/' && i + 1 < d.len() && d[i + 1] == '>' { return i + 2 }
+        if i == from || !attr_first(d[i]) { return 0 }
+        i += 1
+        while i < d.len() && (attr_first(d[i]) || std.text.is_ascii_digit(d[i])
+            || d[i] == '-' || d[i] == '.') {
+            i += 1
+        }
+        let eq = skip_white(d, i)
+        if eq >= d.len() || d[eq] != '=' { continue }
+        i = skip_white(d, eq + 1)
+        if i >= d.len() { return 0 }
+        if d[i] == '"' || d[i] == '\'' {
+            i = d.find_byte(i + 1, d.len(), d[i])
+            if i >= d.len() { return 0 }
+            i += 1
+        } else {
+            let value = i
+            while i < d.len() && !white(d[i]) {
+                let c = d[i]
+                if c == '>' || c == '<' || c == '=' || c == '\'' || c == '"' || c == '`' {
+                    break
+                }
+                i += 1
+            }
+            if i == value { return 0 }
+        }
+    }
+    0
+}
+
+priv fn special_html(d: [u8]) -> HtmlEnd {
+    if d.len() < 2 { return .None }
+    if d[1] == '?' { return .Processing }
+    if d[1] != '!' { return .None }
+    if begins(d, "<!--") { return .Comment }
+    if begins(d, "<![CDATA[") { return .Cdata }
+    if d.len() > 2 && std.text.is_ascii_alpha(d[2]) { return .Declaration }
+    .None
+}
+
+priv fn html_terminator(kind: HtmlEnd) -> str {
+    match kind {
+        .Comment => "-->",
+        .Processing => "?>",
+        .Cdata => "]]>",
+        _ => ">"
+    }
+}
+
+priv fn inline_html(d: [u8], mut exhausted: u8) -> u64 {
+    let kind = special_html(d)
+    if kind == .None { return tag_end(d) }
+    let bit: u8 = match kind { .Comment => 1, .Processing => 2, .Cdata => 4, _ => 8 }
+    if (exhausted & bit) != 0 { return 0 }
+    let ending = html_terminator(kind)
+    let pos = d.find(2, d.len(), ending)
+    if pos == d.len() {
+        exhausted |= bit
+        return 0
+    }
+    pos + ending.len()
+}
+
+priv fn raw_name(name: [u8]) -> bool {
+    ascii_eq(name, "pre") || ascii_eq(name, "script") || ascii_eq(name, "style")
+        || ascii_eq(name, "textarea")
+}
+
+priv fn block_name(name: [u8]) -> bool {
+    if name.len() > 10 { return false }
+    let tag = std.bytes.to_str_ascii(name) ?? return false
+    match tag.ascii_lower_str() {
+        "address" | "article" | "aside" | "base" | "basefont" | "blockquote" | "body"
+        | "caption" | "center" | "col" | "colgroup" | "dd" | "details" | "dialog"
+        | "dir" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure"
+        | "footer" | "form" | "frame" | "frameset" | "h1" | "h2" | "h3" | "h4"
+        | "h5" | "h6" | "head" | "header" | "hr" | "html" | "iframe" | "legend"
+        | "li" | "link" | "main" | "menu" | "menuitem" | "nav" | "noframes" | "ol"
+        | "optgroup" | "option" | "p" | "param" | "search" | "section" | "summary"
+        | "table" | "tbody" | "td" | "tfoot" | "th" | "thead" | "title" | "tr"
+        | "track" | "ul" => true,
+        _ => false
+    }
+}
+
+priv fn html_start(d: [u8], in_para: bool) -> HtmlEnd {
+    if d.len() < 2 || d[0] != '<' { return .None }
+    let special = special_html(d)
+    if special != .None { return special }
+    let closing = d[1] == '/'
+    let from: u64 = if closing { 2 } else { 1 }
+    let end = tag_name_end(d, from)
+    if from == end { return .None }
+    let name = d[from..end]
+    let boundary = end == d.len() || space(d[end]) || d[end] == '>'
+    if !closing && raw_name(name) { return if boundary { .Raw } else { .None } }
+    if (boundary || begins(d[end..], "/>")) && block_name(name) { return .Blank }
+    if !in_para {
+        let i = tag_end(d)
+        if i > 0 && skip_space(d, i) == d.len() { return .Tag }
+    }
+    .None
+}
+
+priv fn html_done(line: [u8], kind: HtmlEnd) -> bool {
+    if kind is .Blank | .Tag { return false }
+    if kind != .Raw { return line.find(0, line.len(), html_terminator(kind)) != line.len() }
+    let i: u64 = 0
+    while i < line.len() {
+        let at = line.find(i, line.len(), "</")
+        if at == line.len() { return false }
+        i = at + 2
+        let end = tag_name_end(line, i)
+        if end < line.len() && line[end] == '>' && raw_name(line[i..end]) { return true }
+    }
+    false
+}
+
+priv fn tag_filtered(d: [u8]) -> bool {
+    let start: u64 = if d.len() > 1 && d[1] == '/' { 2 } else { 1 }
+    let end = tag_name_end(d, start)
+    if end < d.len() && !white(d[end]) && d[end] != '/' && d[end] != '>' { return false }
+    let name = d[start..end]
+    ascii_eq(name, "title") || ascii_eq(name, "textarea") || ascii_eq(name, "style")
+        || ascii_eq(name, "xmp") || ascii_eq(name, "iframe") || ascii_eq(name, "noembed")
+        || ascii_eq(name, "noframes") || ascii_eq(name, "script") || ascii_eq(name, "plaintext")
+}
+
+priv fn raw_html(d: [u8], opts: Options, mut out: std.bytes.Bytes) {
+    if !opts.trusted { escape(d, mut out); return }
+    if !opts.gfm { out.push_bytes(d); return }
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        i = d.find_byte(i, d.len(), '<')
+        if i == d.len() { break }
+        if tag_filtered(d[i..]) {
+            out.push_bytes(d[start..i])
+            out.push_str("&lt;")
+            start = i + 1
+        }
+        i += 1
+    }
+    out.push_bytes(d[start..])
+}

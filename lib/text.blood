@@ -1,0 +1,225 @@
+namespace bloodmark
+
+priv const NONE: u64 = 18446744073709551615
+
+@derive(Copy)
+priv struct Span {
+    start: u64 = 0
+    end: u64 = 0
+}
+
+@inline
+priv fn space(c: u8) -> bool { c == ' ' || c == '\t' }
+
+@inline
+priv fn white(c: u8) -> bool { space(c) || c == '\n' }
+
+@inline
+priv fn punct(c: u8) -> bool {
+    c >= '!' && c <= '~' && !std.text.is_ascii_alnum(c)
+}
+
+priv fn unicode_punct(c: u32) -> bool {
+    let lo: u64 = 0
+    let hi = PUNCT_EDGES.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if PUNCT_EDGES[mid] <= c { lo = mid + 1 } else { hi = mid }
+    }
+    lo % 2 == 1
+}
+
+@inline
+priv fn skip_space(d: [u8], start: u64) -> u64 {
+    let i = start
+    while i < d.len() && space(d[i]) { i += 1 }
+    i
+}
+
+priv fn skip_white(d: [u8], start: u64) -> u64 {
+    let i = start
+    while i < d.len() && white(d[i]) { i += 1 }
+    i
+}
+
+@inline
+priv fn trim_end(d: [u8]) -> u64 {
+    let i = d.len()
+    while i > 0 && space(d[i - 1]) { i -= 1 }
+    i
+}
+
+@inline
+priv fn run_end(d: [u8], start: u64, c: u8) -> u64 {
+    let i = start
+    while i < d.len() && d[i] == c { i += 1 }
+    i
+}
+
+@inline
+priv fn ascii_eq(d: [u8], s: str) -> bool {
+    d.len() == s.len() && d.eq_ignore_ascii_case(0, d.len(), s)
+}
+
+@inline
+priv fn begins(d: [u8], s: str) -> bool {
+    d.len() >= s.len() && d[..s.len()].eq(s)
+}
+
+// The nibble masks match " and & in row 2, < and > in row 3.
+priv const ESC_LO: [u8; 16] = [0,0,1,0,0,0,1,0,0,0,0,0,2,0,2,0]
+priv const ESC_HI: [u8; 16] = [0,0,1,2,0,0,0,0,0,0,0,0,0,0,0,0]
+
+priv fn escape(d: [u8], mut out: std.bytes.Bytes) {
+    let at: u64 = 0
+    while at < d.len() {
+        let i = d.find_stop_nibble(at, d.len(), ESC_LO, ESC_HI)
+        if at < i { out.push_bytes(d[at..i]) }
+        if i == d.len() { return }
+        escape_char(d[i], mut out)
+        at = i + 1
+    }
+}
+
+@inline
+priv fn escape_char(c: u8, mut out: std.bytes.Bytes) {
+    match c {
+        '&' => out.push_str("&amp;"),
+        '"' => out.push_str("&quot;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        _ => out.push_byte(c)
+    }
+}
+
+@derive(Copy)
+priv struct Entity {
+    end: u64
+    first: u32
+    second: u32 = 0
+}
+
+// Each value fits in two 21-bit scalars; the semicolon is part of the lookup key.
+priv fn entity(d: [u8], at: u64) -> Option<Entity> {
+    let start = at + 1
+    if start >= d.len() { return .None }
+    if d[start] == '#' {
+        let i = start + 1
+        let hex = i < d.len() && (d[i] == 'x' || d[i] == 'X')
+        if hex { i += 1 }
+        let digits = i
+        let base: u32 = if hex { 16 } else { 10 }
+        let limit: u64 = if hex { 6 } else { 7 }
+        let value: u32 = 0
+        while i < d.len() && i - digits < limit {
+            let .Some(n) = std.enc.hex_nibble(d[i]) else { break }
+            if n.to_u32() >= base { break }
+            value = value * base + n.to_u32()
+            i += 1
+        }
+        if i == digits || i >= d.len() || d[i] != ';' { return .None }
+        if value == 0 || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) {
+            value = 0xFFFD
+        }
+        return .Some(Entity { end: i + 1, first: value })
+    }
+    let end = start
+    while end < d.len() && end - start <= 31 && std.text.is_ascii_alnum(d[end]) {
+        end += 1
+    }
+    if end == start || end >= d.len() || d[end] != ';' { return .None }
+    end += 1
+    let names: [u8] = ENTITY_NAMES
+    let lo: u64 = 0
+    let hi = ENTITY_PAIRS.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let a = ENTITY_INDEX[mid].to_u64()
+        let b = ENTITY_INDEX[mid + 1].to_u64()
+        match std.bytes.cmp(d[start..end], names[a..b]) {
+            .Less => hi = mid,
+            .Greater => lo = mid + 1,
+            .Equal => {
+                let pair = ENTITY_PAIRS[mid]
+                return .Some(Entity {
+                    end, first: (pair & 0x1FFFFF).to_u32(), second: (pair >> 21).to_u32()
+                })
+            }
+        }
+    }
+    .None
+}
+
+priv fn write_entity(e: Entity, escaped: bool, mut out: std.bytes.Bytes) {
+    if escaped && e.first < 128 {
+        escape_char(e.first.to_u8(), mut out)
+    } else {
+        let _ = out.push_scalar(e.first)
+    }
+    if e.second != 0 { let _ = out.push_scalar(e.second) }
+}
+
+// Code spans and raw HTML deliberately never pass through this decoder.
+priv fn decode(d: [u8], mut out: std.bytes.Bytes) {
+    let i: u64 = 0
+    while i < d.len() {
+        let mark = d.find_byte2(i, d.len(), '\\', '&')
+        if mark > i { out.push_bytes(d[i..mark]) }
+        if mark == d.len() { return }
+        if d[mark] == '&' {
+            if entity(d, mark) is .Some(e) {
+                write_entity(e, false, mut out)
+                i = e.end
+                continue
+            }
+        } else if mark + 1 < d.len() && punct(d[mark + 1]) {
+            out.push_byte(d[mark + 1])
+            i = mark + 2
+            continue
+        }
+        out.push_byte(d[mark])
+        i = mark + 1
+    }
+}
+
+// Check the fully decoded destination, before HTML escaping. A colon in the
+// first path segment may not introduce an unknown (or obscured) scheme.
+priv fn allowed(d: [u8]) -> bool {
+    for i in 0..d.len() {
+        match d[i] {
+            '/' | '?' | '#' => return true,
+            ':' => {
+                let scheme = d[..i]
+                return ascii_eq(scheme, "http") || ascii_eq(scheme, "https")
+                    || ascii_eq(scheme, "mailto")
+            },
+            _ => ()
+        }
+    }
+    true
+}
+
+priv fn uri(d: [u8], mut out: std.bytes.Bytes) {
+    let start: u64 = 0
+    for i in 0..d.len() {
+        let c = d[i]
+        if std.text.is_ascii_alnum(c) { continue }
+        match c {
+            ';' | '/' | '?' | ':' | '@' | '=' | '+' | '$' | ',' | '-' | '.' | '!'
+                | '~' | '*' | '\'' | '(' | ')' | '#' | '_' => continue,
+            '%' if i + 2 < d.len() && std.text.is_ascii_hexdigit(d[i + 1])
+                && std.text.is_ascii_hexdigit(d[i + 2]) => continue,
+            _ => ()
+        }
+        if i > start { out.push_bytes(d[start..i]) }
+        if c == '&' {
+            out.push_str("&amp;")
+        } else {
+            out.push_byte('%')
+            out.push_byte(std.enc.hex_digit_upper((c >> 4).to_u64()))
+            out.push_byte(std.enc.hex_digit_upper((c & 15).to_u64()))
+        }
+        start = i + 1
+    }
+    if start < d.len() { out.push_bytes(d[start..]) }
+}

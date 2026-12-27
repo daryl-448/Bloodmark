@@ -1,0 +1,116 @@
+namespace bloodmark
+
+test "headings, lists, lazy continuations and loose items" {
+    let doc = "# Notes #\n\n> **todo**\nmore\n\n3. a\n   - nested\n4. b\n"
+    assert render(doc, Options {}) ==
+        "<h1>Notes</h1>\n<blockquote>\n<p><strong>todo</strong>\nmore</p>\n</blockquote>\n<ol start=\"3\">\n<li>a\n<ul>\n<li>nested</li>\n</ul>\n</li>\n<li>b</li>\n</ol>\n"
+    assert render("- a\n\n- b", Options {}) ==
+        "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n"
+}
+
+test "normalize CR, BOM and NUL, but retain code content and partial tabs" {
+    assert render("\u{feff}Title\r===\r\n\r> \t\tfoo\u{0}\r", Options {}) ==
+        "<h1>Title</h1>\n<blockquote>\n<pre><code>  foo\u{fffd}\n</code></pre>\n</blockquote>\n"
+    assert render("~~~lang&amp; more\n**a** &lt;\n", Options {}) ==
+        "<pre><code class=\"language-lang&amp;\">**a** &amp;lt;\n</code></pre>\n"
+}
+
+test "Unicode case folding, label whitespace, first definition wins" {
+    let doc = "[hi][STRA\u{1e9e}E  a]\n\n[Strasse a]: /one 'hello'\n[strasse a]: /two"
+    assert render(doc, Options {}) == "<p><a href=\"/one\" title=\"hello\">hi</a></p>\n"
+}
+
+test "GFM table escaping, alignment, padding and tasks" {
+    let doc = "a|b\n:-|--:\n`\\|`\n\n- [x] done"
+    let html = "<table>\n<thead>\n<tr>\n<th align=\"left\">a</th>\n<th align=\"right\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align=\"left\"><code>|</code></td>\n<td align=\"right\"></td>\n</tr>\n</tbody>\n</table>\n<ul>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</li>\n</ul>\n"
+    assert render(doc, Options { gfm: true }) == html
+    assert !render(doc, Options {}).contains("<table>")
+}
+
+test "raw HTML, GFM tag filter and unsafe URL policy" {
+    let raw = "<ScRiPt>1</ScRiPt>"
+    assert render(raw, Options {}) == "&lt;ScRiPt&gt;1&lt;/ScRiPt&gt;\n"
+    assert render(raw, Options { trusted: true }) == "$raw\n"
+    assert render(raw, Options { trusted: true, gfm: true }) == "&lt;ScRiPt>1&lt;/ScRiPt>\n"
+    let links = "[x](jav&#x61;script:do) ![alt](data:text/html,test) [r]\n\n[r]: VbScript:do"
+    assert render(links, Options {}) == "<p>x alt r</p>\n"
+    assert render("<javascript:x>", Options {}) == "<p>javascript:x</p>\n"
+    assert render("![a \"b\" <i>](img.png)", Options {}) ==
+        "<p><img src=\"img.png\" alt=\"a &quot;b&quot; &lt;i&gt;\" /></p>\n"
+}
+
+test "feed emits stable blocks and retains forward references across CRLF" {
+    let r = Renderer.new(Options {})
+    let out = std.bytes.Bytes.new()
+    r.feed("# now\r", mut out)
+    assert out.to_str()? == "<h1>now</h1>\n"
+    out.clear()
+    r.feed("\n[inline](/x)\r\n\r\n[late]\n\n", mut out)
+    assert out.to_str()? == "<p><a href=\"/x\">inline</a></p>\n"
+    out.clear()
+    r.feed("after\n\n[late]: /target", mut out)
+    assert out.is_empty()
+    r.finish(mut out)
+    assert out.to_str()? == "<p><a href=\"/target\">late</a></p>\n<p>after</p>\n"
+    out.clear()
+    r.render("[late]", mut out)
+    assert out.to_str()? == "<p>[late]</p>\n"
+    r.finish(mut out)
+    assert out.to_str()? == "<p>[late]</p>\n"
+}
+
+test "rendering appends to the provided buffer" {
+    let out = std.bytes.Bytes.new()
+    out.push_str("prefix:")
+    render_into("", Options {}, mut out)
+    render_into("foo", Options {}, mut out)
+    render_into("bar", Options {}, mut out)
+    assert out.to_str()? == "prefix:<p>foo</p>\n<p>bar</p>\n"
+}
+
+test "reference definitions are invisible before rules; avoid double language prefixes" {
+    let doc = "[r]: /u\n---\n\n~~~language-r\nx\n~~~\n\n[r]"
+    assert render(doc, Options {}) ==
+        "<hr />\n<pre><code class=\"language-r\">x\n</code></pre>\n<p><a href=\"/u\">r</a></p>\n"
+}
+
+test "footnotes follow reference order, handle cycles and reset after finish" {
+    let opts = Options { gfm: true }
+    let r = Renderer.new(opts)
+    let out = std.bytes.Bytes.new()
+    r.feed("See [^A].\n\n", mut out)
+    assert out.is_empty()
+    r.feed("[^b]: back [^a]\n[^a]: forward [^b]\n[^skip]: not used", mut out)
+    r.finish(mut out)
+    let html = out.to_str()?
+    assert html.starts_with("<p>See <sup class=\"footnote-ref\"><a href=\"#fn-a\" id=\"fnref-a\" data-footnote-ref>1</a>")
+    assert html.contains("<li id=\"fn-a\">\n<p>forward")
+    assert html.contains("id=\"fnref-b\" data-footnote-ref>2</a>")
+    assert html.contains("href=\"#fnref-a-2\"")
+    assert html.contains("id=\"fnref-a-2\"")
+    assert !html.contains("not used")
+    out.clear()
+    r.render("[^a]", mut out)
+    assert out.to_str()? == "<p>[^a]</p>\n"
+}
+
+test "one scalar per chunk is equivalent to whole-document rendering" (seed: u64, mut random: std.Tape) {
+    let pieces: Vec<str> = ["\n", "\r", "\u{0}", "\t", ">", " ", "#", "*", "_", "[]",
+        "x", "```", "\u{1f3b5}", "\u{00df}", "\\", "&", "!", "<", "~~~", "a|b", "- ", "[x](y)",
+        "[ref]", "[ref]: /url\n", "[^a]", "[^a]: abc\n", "\n:-|-:\n", "www.test.net", "\u{feff}"]
+    let doc = ""
+    let count = random.pick(128)
+    for _ in 0..count { doc.push(pieces[random.pick(pieces.len())]) }
+    let opts = Options { gfm: random.pick(2) == 1, trusted: random.pick(2) == 1 }
+    let r = Renderer.new(opts)
+    let out = std.bytes.Bytes.new()
+    let start: u64 = 0
+    for i in 1..=doc.len() {
+        if doc.is_char_boundary(i) {
+            r.feed(doc[start..i], mut out)
+            start = i
+        }
+    }
+    r.finish(mut out)
+    assert out.to_str()? == render(doc, opts)
+}

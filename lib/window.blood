@@ -1,0 +1,333 @@
+namespace bloodmark
+
+/// Incremental output for a caller that owns the source and cannot retain
+/// a LiveRenderer (for example a flat WebAssembly ABI).
+@derive(Copy)
+pub struct Window {
+    pub next: u64
+    pub committed: u64
+    pub carry: u64 = 0
+    // Nonzero only for verbatim fenced code. A text host can insert the
+    // source from this offset (minus its final LF) before the old final LF.
+    pub verbatim: u64 = 0
+    // A provisional line can appear to close a root. Its boundary is
+    // useful to a DOM host, but must be rechecked before retaining it.
+    pub tentative: u64 = 0
+    pub reset: bool
+}
+
+@repr(C)
+@derive(Copy)
+priv struct LinkMark {
+    through: u64 = 0
+    spent: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+priv struct FlatTable {
+    rule: u64
+    end: u64
+    padding: u64
+    row: u64
+}
+
+// Keep offsets with the root that needs them. Code is literal, so a
+// sealed dictionary is only consulted again when leaving the fence.
+@repr(C, u8)
+@derive(Copy)
+priv enum Resume {
+    None
+    Code(u8, u64, LinkMark)
+    Text(u8, u64)
+    Paragraph(u64)
+    Table(FlatTable)
+    Children(u64)
+    Links(LinkMark)
+}
+
+/// A flat checkpoint: no references into the source or serialized output.
+@repr(C)
+@derive(Copy)
+pub struct WindowCursor {
+    priv from: u64 = 0
+    priv seen: u64 = 0
+    priv prefix: u64 = 0
+    priv resume: Resume = .None
+}
+
+pub fn WindowCursor.new() -> WindowCursor { WindowCursor {} }
+
+// A closed root is a valid restart point for a flat host until a definition
+// requires rebuilding earlier blocks. An unterminated last line can only
+// supply a tentative boundary, via restart_event.
+@derive(Copy)
+priv struct Boundary {
+    input: u64 = 0
+    events: u64 = 0
+    // A closed prefix from which to rebuild a flat host's link dictionary.
+    definitions_end: u64 = 0
+    labels: u64 = 0
+    child_input: u64 = 0
+    child_event: u64 = 0
+}
+
+priv fn window_lines(d: [u8], started: bool, skip_lf: bool, gfm: bool, mut b: Blocks) -> Boundary {
+    let input = LineInput { started, skip_lf }
+    let boundary = Boundary { labels: b.refs.entries.len() }
+    let i = begin_chunk(mut input, d)
+    let line_start: u64 = 0
+    while i < d.len() {
+        i = next_line(mut input, d, i, true, gfm, mut b)
+        if i == NONE { break }
+        if b.frames.is_empty() && b.leaf.kind is .None {
+            boundary.input = i
+            boundary.events = b.events.len()
+            if b.refs.entries.len() > boundary.labels {
+                boundary.labels = b.refs.entries.len()
+                boundary.definitions_end = i
+            }
+        } else if b.restart_event != NONE && line_start > boundary.input {
+            boundary.input = line_start
+            boundary.events = b.restart_event
+        }
+        if !b.frames.is_empty() && b.frames[0].list == 0 {
+            let item = b.frames[0].item - 1
+            if boundary.child_event != item {
+                boundary.child_input = line_start
+                boundary.child_event = item
+            }
+        } else if b.frames.len() == 1 && b.frames[0].mark == '>' && b.leaf.kind is .None
+            && d[line_start] == '>' && skip_white(d[..i], line_start + 1) == i {
+            // A marked blank separates independent children in a quote.
+            boundary.child_input = line_start
+            boundary.child_event = b.events.len()
+        }
+        b.restart_event = NONE
+        line_start = i
+    }
+    finish_line(mut input, gfm, mut b)
+    boundary
+}
+
+// A final EOL completes the current row but doesn't create another one.
+// Keep physical offsets separate from normalized HTML and padding counts.
+priv fn last_row(d: [u8]) -> u64 {
+    let i = d.len()
+    if i > 0 && d[i - 1] == '\n' { i -= 1 }
+    if i > 0 && d[i - 1] == '\r' { i -= 1 }
+    while i > 0 && d[i - 1] != '\n' && d[i - 1] != '\r' { i -= 1 }
+    i
+}
+
+priv fn remember_table(mut cursor: WindowCursor, source: [u8], mark: TableMark, base: u64) {
+    if mark.html == NONE { return }
+    let first = source.find_byte2(cursor.from, source.len(), '\r', '\n')
+    if first == cursor.from || first == source.len() { return }
+    let rule = first + 1
+    if source[first] == '\r' && rule < source.len() && source[rule] == '\n' { rule += 1 }
+    let end = source.find_byte2(rule, source.len(), '\r', '\n')
+    let row = last_row(source)
+    if row <= end { return }
+    cursor.resume = .Table(FlatTable { rule, end, padding: mark.padding, row })
+    cursor.prefix = mark.html - base
+}
+
+// Re-run the ordinary block parser from the last physical row. Block
+// interruptions fall back to the entire open window.
+priv fn extend_table(mut cursor: WindowCursor, source: [u8], options: Options,
+                     mut out: std.bytes.Bytes) -> Option<Window> {
+    let .Table(t) = cursor.resume else { return .None }
+    let input = source[t.row..]
+    if input.is_empty() { return .None }
+    let b = Blocks { leaf: Leaf { kind: .Table } }
+    let scratch = Inlines {}
+    let _ = window_lines(input, true, false, options.gfm, mut b)
+    if !(b.leaf.kind is .Table) || !b.events.is_empty() { return .None }
+
+    // append_para inserts one LF before each row, including the first.
+    let d = b.text.view_of()
+    let rows = table_rows(source[t.rule..t.end], t.padding + d.len())
+    let carry = cursor.prefix
+    let base = out.len()
+    let mark = write_body(d, mut rows, options, b.refs, mut scratch, mut out)
+    if mark.html == NONE { cursor.resume = .None }
+    else {
+        t.row += last_row(input)
+        cursor.prefix += mark.html - base
+        t.padding = mark.padding
+        cursor.resume = .Table(t)
+    }
+    .Some(Window { next: cursor.from, committed: 0, carry, reset: false })
+}
+
+priv fn extend_code(mut cursor: WindowCursor, source: [u8], previous: u64, mark: u8, width: u64,
+                    mut out: std.bytes.Bytes) -> Option<Window> {
+    let delta = source[previous..]
+    if !continues_code(mark, width, source[..previous], delta) { return .None }
+    let carry = cursor.prefix
+    let base = out.len()
+    let cr = source[previous - 1] == '\r'
+    let had_lf = cr || source[previous - 1] == '\n'
+    let last = source[source.len() - 1]
+    let skip: u64 = if cr && !delta.is_empty() && delta[0] == '\n' { 1 } else { 0 }
+    let raw = write_code_delta(delta[skip..], had_lf, last == '\n' || last == '\r', mut out)
+    let verbatim: u64 = if !raw || cr { 0 } else if had_lf { previous - 1 } else { previous }
+    cursor.prefix += out.len() - base - CODE_END.len() - 1
+    .Some(Window { next: cursor.from, committed: 0, carry, verbatim, reset: false })
+}
+
+/// Pass the complete growing UTF-8 source and the same options each time.
+/// Start a fresh cursor after any edit. Discard all HTML on reset; otherwise
+/// retain committed output plus carry bytes of the old open tail. Append the
+/// new bytes; the first committed bytes of this addition are now closed.
+pub fn WindowCursor.render(mut cursor: WindowCursor, source: [u8], options: Options,
+                           mut out: std.bytes.Bytes) -> Window fails { std.Malformed } {
+    let from = cursor.from
+    if cursor.seen > source.len() { fail std.Malformed { at: source.len() } }
+    source[cursor.seen..].validate_utf8() catch {
+        std.Malformed { at } => fail std.Malformed { at: cursor.seen + at }
+    }
+    let previous = cursor.seen
+    cursor.seen = source.len()
+    let links = LinkMark {}
+    if cursor.resume is .Code(mark, width, saved) {
+        if extend_code(mut cursor, source, previous, mark, width, mut out) is .Some(patch) { return patch }
+        links = saved
+    } else if cursor.resume is .Links(saved) {
+        links = saved
+    } else if cursor.resume is .Table(_) {
+        if extend_table(mut cursor, source, options, mut out) is .Some(patch) { return patch }
+    } else if cursor.resume is .Paragraph(at)
+        && source.find_byte3(previous, source.len(), '\n', '\r', 0) == source.len() {
+        let carry = cursor.prefix
+        let scratch = Inlines {}
+        let more = extend_paragraph(source[at..], options, Definitions {}, mut scratch, mut out)
+        cursor.resume = .Paragraph(at + more.input)
+        cursor.prefix += more.html
+        return Window { next: from, committed: 0, carry, reset: false }
+    } else if cursor.resume is .Text(kind, at)
+        && plain_end(source, previous, at) is .Some(end) {
+        let carry = cursor.prefix
+        out.push_bytes(source[at..end])
+        out.push_str(closing(kind))
+        cursor.prefix += end - at
+        cursor.resume = .Text(kind, end)
+        return Window { next: from, committed: 0, carry, reset: false }
+    }
+    let resume = if cursor.resume is .Children(at) { at } else { from }
+    loop (start: u64 = resume) {
+        let text = source[start..]
+        let b = Blocks {}
+        let scratch = Inlines {}
+        // Only completed definitions can be replayed. Rebuild their dictionary
+        // when a closing bracket can use it, never the old rendered blocks.
+        let dictionary: u64 = if start > 0 { links.through } else { 0 }
+        let prior_spent: u64 = if start > 0 { links.spent } else { 0 }
+        if dictionary > 0 && text.find_byte(0, text.len(), ']') < text.len() {
+            let _ = window_lines(source[..dictionary], false, false, options.gfm, mut b)
+            b.events.clear()
+            b.text.clear()
+            b.loose.clear()
+            b.blank_line = false
+        }
+        let inherited = b.refs.entries.len()
+        let cr = start > 0 && source[start - 1] == '\r'
+        let boundary = window_lines(text, start > 0, cr, options.gfm, mut b)
+        let leaf = b.leaf
+        let code = open_code(b) && b.events.is_empty() && b.refs.notes.is_empty()
+            && b.refs.entries.len() == inherited
+        let table = leaf.kind is .Table && b.frames.is_empty() && b.events.is_empty()
+        let container = boundary.child_event != 0 && boundary.input == 0 && !b.frames.is_empty()
+            && ((b.frames[0].list == 0 && !b.loose[0] && b.events[0] is .List(_, _))
+                || (b.frames[0].mark == '>' && b.events[0] is .Quote))
+        close_to(mut b, 0, options.gfm)
+
+        // A new definition can reach into already displayed blocks. Rebuild
+        // from the original text, including for a provisional definition.
+        let notes = !b.refs.notes.is_empty()
+        let defined = dictionary > 0 || !b.refs.entries.is_empty() || notes
+        // Restart at a complete list marker or a marked quote separator.
+        // Even ordered lists keep their original opening tag. A closure,
+        // changed tightness, or new definition requires a root reparse.
+        let extending = start > from
+        if extending && (!container || defined) { continue(from) }
+        if container && !defined && (extending || boundary.child_input > 0) {
+            let carry = if extending { cursor.prefix } else { 0 }
+            let first: u64 = if extending { 1 } else { 0 }
+            let base = out.len()
+            write_blocks(b, first, boundary.child_event, options, mut scratch, mut out)
+            let prefix = carry + out.len() - base
+            write_blocks(b, boundary.child_event, b.events.len(), options, mut scratch, mut out)
+            let next = if extending { from } else { start }
+            cursor = WindowCursor { from: next, seen: source.len(), prefix,
+                resume: .Children(start + boundary.child_input) }
+            return Window { next, committed: 0, carry, reset: start == 0 }
+        }
+        if notes || b.refs.entries.len() > inherited {
+            if start != 0 { continue(0) }
+            if notes || boundary.labels != b.refs.entries.len() { boundary = Boundary {} }
+            dictionary = boundary.definitions_end
+        }
+        let base = out.len()
+        if table && boundary.input == 0 && !defined {
+            let d = b.text.view_range(leaf.start, b.text.len())
+            let mark = write_table(d, options, b.refs, mut scratch, mut out)
+            cursor = WindowCursor { from: start, seen: source.len() }
+            remember_table(mut cursor, source, mark, base)
+            return Window { next: start, committed: 0, reset: start == 0 }
+        }
+        let budget = REF_ALLOWANCE + source.len() * 8
+        scratch.ref_budget = budget - prior_spent
+        write_blocks(b, 0, boundary.events, options, mut scratch, mut out)
+        let spent = budget - scratch.ref_budget
+        let committed = out.len() - base
+        if scratch.budget_blocked {
+            // The allowance grows with input. An unresolved use may become a
+            // link on a later update even without another definition.
+            boundary.input = 0
+            if start == 0 { dictionary = 0 }
+            spent = prior_spent
+            committed = 0
+        }
+        let tentative: u64 = 0
+        let split = b.restart_event
+        if !defined && committed == 0 && split != NONE && split > boundary.events {
+            write_blocks(b, boundary.events, split, options, mut scratch, mut out)
+            tentative = out.len() - base
+            boundary.events = split
+        }
+        if leaf.kind is .Paragraph && committed == 0 && tentative == 0 && !defined && watch_paragraph(text) {
+            scratch.paragraph_split = 0
+        }
+        write_blocks(b, boundary.events, b.events.len(), options, mut scratch, mut out)
+        if !scratch.notes.order.is_empty() {
+            write_notes(b, options, mut scratch, mut out)
+        }
+        let next = start + boundary.input
+        cursor = WindowCursor { from: next, seen: source.len() }
+        let saved = LinkMark { through: dictionary, spent }
+        if code && committed == 0 {
+            cursor.resume = .Code(leaf.fence, leaf.length, saved)
+            cursor.prefix = out.len() - base - CODE_END.len() - 1
+        } else if dictionary != 0 {
+            cursor.resume = .Links(saved)
+        } else if leaf.kind is .Paragraph && committed == 0 && tentative == 0 && !defined {
+            if scratch.paragraph_split != NONE {
+                let mark = mark_paragraph(text, out.view_range(base, out.len()), mut scratch)
+                if mark.input != 0 {
+                    cursor.resume = .Paragraph(start + mark.input)
+                    cursor.prefix = mark.html
+                    return Window { next, committed, tentative, reset: start == 0 }
+                }
+            }
+            let end = trim_end(text)
+            let kind = plain_kind(text[..end], out.view_range(base, out.len()))
+            if kind != 0 {
+                cursor.resume = .Text(kind, start + end)
+                cursor.prefix = out.len() - base - closing(kind).len()
+            }
+        }
+        return Window { next, committed, tentative, reset: start == 0 }
+    }
+}

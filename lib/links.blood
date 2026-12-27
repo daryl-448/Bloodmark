@@ -1,0 +1,180 @@
+namespace bloodmark
+
+priv struct Definition {
+    url: str
+    title: str
+}
+
+priv struct Definitions {
+    index: Map<str, u64> = []
+    entries: Vec<Definition> = []
+    note_index: Map<str, u64> = []
+    notes: Vec<Note> = []
+}
+
+@derive(Copy)
+priv struct Target {
+    url: Span = Span {}
+    title: Span = Span {}
+    reference: u64 = NONE
+    end: u64
+}
+
+// Reference labels are matched before interpreting inline escapes or entities.
+priv fn label_key(d: [u8]) -> str {
+    if d.len() > 999 * 4 { return "" }
+    let text = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let gap = false
+    let size: u64 = 0
+    while i < d.len() {
+        size += 1
+        if size > 999 { return "" }
+        if white(d[i]) {
+            gap = !text.is_empty()
+            i += 1
+            continue
+        }
+        if gap { text.push_byte(' '); gap = false }
+        if d[i] < 128 {
+            text.push_byte(std.text.ascii_lower(d[i]))
+            i += 1
+        } else {
+            let cp = d.decode_utf8_at(i) ?? return ""
+            fold_scalar(cp.c, mut text)
+            i += cp.len
+        }
+    }
+    std.bytes.Bytes.into_str_lossy(move text)
+}
+
+// Returns the position of the unescaped closing bracket.
+priv fn label_end(d: [u8], start: u64) -> u64 {
+    let i = start
+    while i < d.len() && i - start <= 999 * 4 {
+        if d[i] == ']' { return i }
+        if d[i] == '[' { return NONE }
+        if d[i] == '\\' && i + 1 < d.len() && punct(d[i + 1]) { i += 1 }
+        i += 1
+    }
+    NONE
+}
+
+priv fn destination(d: [u8], start: u64) -> Option<Target> {
+    if start >= d.len() { return .None }
+    let angle = d[start] == '<'
+    let i = if angle { start + 1 } else { start }
+    let depth: u64 = 0
+    while i < d.len() {
+        let c = d[i]
+        if c == '\\' && i + 1 < d.len() && punct(d[i + 1]) {
+            i += 2
+            continue
+        }
+        if angle {
+            if c == '>' {
+                return .Some(Target { url: Span { start: start + 1, end: i }, end: i + 1 })
+            }
+            if c == '<' || c == '\n' { return .None }
+        } else if c <= 32 || c == 127 {
+            break
+        } else if c == '(' {
+            if depth == 32 { return .None }
+            depth += 1
+        } else if c == ')' {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        i += 1
+    }
+    if angle || depth > 0 || i == start { return .None }
+    .Some(Target { url: Span { start, end: i }, end: i })
+}
+
+priv fn link_title(d: [u8], start: u64) -> Option<Span> {
+    if start >= d.len() { return .None }
+    let opener = d[start]
+    if opener != '"' && opener != '\'' && opener != '(' { return .None }
+    let closer = if opener == '(' { ')' } else { opener }
+    let i = start + 1
+    while i < d.len() {
+        if d[i] == closer { return .Some(Span { start: start + 1, end: i }) }
+        if opener == '(' && d[i] == '(' { return .None }
+        if d[i] == '\\' && i + 1 < d.len() && punct(d[i + 1]) { i += 1 }
+        i += 1
+    }
+    .None
+}
+
+priv fn inline_target(d: [u8], at: u64) -> Option<Target> {
+    let start = skip_white(d, at + 1)
+    if start < d.len() && d[start] == ')' { return .Some(Target { end: start + 1 }) }
+    let .Some(t) = destination(d, start) else { return .None }
+    let i = skip_white(d, t.end)
+    if i > t.end && i < d.len() && d[i] != ')' {
+        let .Some(title) = link_title(d, i) else { return .None }
+        t.title = title
+        i = skip_white(d, title.end + 1)
+    }
+    if i >= d.len() || d[i] != ')' { return .None }
+    t.end = i + 1
+    .Some(t)
+}
+
+priv fn link_target(d: [u8], start: u64, close: u64, refs: Definitions, mut s: Inlines) -> Option<Target> {
+    let after = close + 1
+    if after < d.len() && d[after] == '(' {
+        if inline_target(d, after) is .Some(t) { return .Some(t) }
+    }
+    if refs.entries.is_empty() && !s.track_deps { return .None }
+    let label = Span { start, end: close }
+    let end = after
+    if after < d.len() && d[after] == '[' {
+        let j = label_end(d, after + 1)
+        if j != NONE {
+            if j > after + 1 { label = Span { start: after + 1, end: j } }
+            end = j + 1
+        }
+    }
+    let key = label_key(d[label.start..label.end])
+    if refs.index.lookup(key) is .Some(reference) {
+        return .Some(Target { reference, end })
+    }
+    if s.track_deps && !key.is_empty() { s.missed_refs.push(move key) }
+    .None
+}
+
+priv fn decoded(d: [u8], span: Span) -> str {
+    let buf = std.bytes.Bytes.new()
+    decode(d[span.start..span.end], mut buf)
+    std.bytes.Bytes.into_str_lossy(move buf)
+}
+
+// A title on the next line is optional: roll back to the URL if it turns
+// out to be the beginning of ordinary paragraph text instead.
+priv fn definitions(d: [u8], mut refs: Definitions) -> u64 {
+    let start: u64 = 0
+    while start < d.len() && d[start] == '[' {
+        let close = label_end(d, start + 1)
+        if close == NONE || close + 1 >= d.len() || d[close + 1] != ':' { break }
+        let .Some(t) = destination(d, skip_white(d, close + 2)) else { break }
+        let end = skip_space(d, t.end)
+        let title_at = skip_white(d, end)
+        if title_at > t.end && link_title(d, title_at) is .Some(title) {
+            let tail = skip_space(d, title.end + 1)
+            if tail == d.len() || d[tail] == '\n' {
+                t.title = title
+                end = tail
+            }
+        }
+        if end < d.len() && d[end] != '\n' { break }
+        let key = label_key(d[start + 1..close])
+        if key.is_empty() { break }
+        if !refs.index.contains(key) {
+            refs.index.insert(move key, refs.entries.len())
+            refs.entries.push(Definition { url: decoded(d, t.url), title: decoded(d, t.title) })
+        }
+        start = if end < d.len() { end + 1 } else { end }
+    }
+    start
+}

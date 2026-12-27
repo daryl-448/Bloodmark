@@ -1,0 +1,48 @@
+namespace bloodmark
+
+test "literal, nested emphasis and code" {
+    assert render("**a *b* c** & `<x>`\n", Options {}) ==
+        "<p><strong>a <em>b</em> c</strong> &amp; <code>&lt;x&gt;</code></p>\n"
+    assert render("***foo** bar*", Options {}) == "<p><em><strong>foo</strong> bar</em></p>\n"
+}
+
+test "only allow decoded destinations and escape attribute values" {
+    assert render("[no](JaVaScRiPt&colon;foo)", Options {}) == "<p>no</p>\n"
+    assert render("![*hi*](https://a/b \"a & b\")", Options {}) ==
+        "<p><img src=\"https://a/b\" alt=\"hi\" title=\"a &amp; b\" /></p>\n"
+    assert render("<b>raw</b>", Options {}) == "<p>&lt;b&gt;raw&lt;/b&gt;</p>\n"
+}
+
+test "extended inline constructs are opt-in" {
+    let source = "~~done~~ www.example.org"
+    assert render(source, Options {}) == "<p>~~done~~ www.example.org</p>\n"
+    assert render(source, Options { gfm: true }) ==
+        "<p><del>done</del> <a href=\"http://www.example.org\">www.example.org</a></p>\n"
+}
+
+test "emphasis respects original run length and resolved link boundaries" {
+    assert render("a***b* c*", Options {}) == "<p>a*<em><em>b</em> c</em></p>\n"
+    assert render("**x [a*b**c*](d)", Options {}) ==
+        "<p>**x <a href=\"d\">a<em>b**c</em></a></p>\n"
+    assert render("*a [b*](x) c*", Options {}) ==
+        "<p><em>a <a href=\"x\">b*</a> c</em></p>\n"
+    assert render("~a ~~b~ c~~", Options { gfm: true }) == "<p><del>a ~~b</del> c~~</p>\n"
+}
+
+test "bare links respect code, emphasis, nested labels and surrounding punctuation" {
+    let opts = Options { gfm: true }
+    let md = "**http://example.org** [www.test.com](url) `foo.bar@example.org`"
+    assert render(md, opts) ==
+        "<p><strong><a href=\"http://example.org\">http://example.org</a></strong> <a href=\"url\">www.test.com</a> <code>foo.bar@example.org</code></p>\n"
+    assert render("www.foo_www.org", opts) ==
+        "<p>www.foo_<a href=\"http://www.org\">www.org</a></p>\n"
+    assert render("https://a.b/c(d)).", opts) ==
+        "<p><a href=\"https://a.b/c(d)\">https://a.b/c(d)</a>).</p>\n"
+}
+
+test "no arbitrary schemes in direct, reference, angle, or bare destinations" {
+    let doc = "[a](java&Tab;script:x) ![b](<data:text/plain,hi>) [c][dest] <foo:bar> ftp://a.b\n\n[dest]: z\\:url"
+    assert render(doc, Options { gfm: true }) == "<p>a b c foo:bar ftp://a.b</p>\n"
+    assert render("[x](./docs:a) [m](mailto:b@c.d)", Options {}) ==
+        "<p><a href=\"./docs:a\">x</a> <a href=\"mailto:b@c.d\">m</a></p>\n"
+}

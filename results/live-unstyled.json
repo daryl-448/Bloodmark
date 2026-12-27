@@ -1,0 +1,203 @@
+{
+  "meta": {
+    "date": "2026-12-26T22:44:43.954Z",
+    "cpu": "AMD Ryzen 5 3600 6-Core Processor",
+    "browser": "159.0.8154.6",
+    "runs": 5,
+    "per": 6,
+    "budget": 30000,
+    "viewport": {
+      "width": 1280,
+      "height": 800
+    },
+    "flowdown": "0.13.1",
+    "react": "19.3.1",
+    "wasm": "0f360c6b8999bfc40f2ec12ce2e4bce64b06e596bfd13c20b8c45041e1c6335e",
+    "bundle": "1b8e27453a10741c32403d4f9afd36b4faaa3406ac2d6cabd7f9114d92eef795",
+    "page": "160f9d9b9c694b2ea44010b6663fb1838548632f7fa7bb8d0074b42acdfd0b55",
+    "flowdownCss": null
+  },
+  "results": [
+    {
+      "scenario": "long-100k",
+      "pattern": "frame",
+      "hash": "64ec1420",
+      "medians": {
+        "flowdown": {
+          "updates": 5033,
+          "done": 5033,
+          "frames": 839,
+          "drawMs": 701.600000038743,
+          "p95Ms": 0.30000001192092896,
+          "maxMs": 8.5,
+          "worstFrameMs": 16.900000005960464,
+          "nodes": 2274,
+          "scriptMs": 679.9259999999999,
+          "layoutMs": 271.67199999999997,
+          "styleMs": 45.690000000000005,
+          "taskMs": 1676.6610000000003
+        },
+        "bloodmark": {
+          "updates": 5033,
+          "done": 5033,
+          "frames": 839,
+          "drawMs": 242.8999999910593,
+          "p95Ms": 0.20000000298023224,
+          "maxMs": 5.5,
+          "worstFrameMs": 16.899999991059303,
+          "nodes": 1896,
+          "scriptMs": 258.858,
+          "layoutMs": 248.559,
+          "styleMs": 37.532,
+          "taskMs": 1241.203
+        }
+      },
+      "samples": {
+        "flowdown": [
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 695.1000000983477,
+            "p95Ms": 0.29999999701976776,
+            "maxMs": 8.5,
+            "worstFrameMs": 17.5,
+            "nodes": 2274,
+            "scriptMs": 672.944,
+            "layoutMs": 271.658,
+            "styleMs": 42.897999999999996,
+            "taskMs": 1630.494
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 706.0000001043081,
+            "p95Ms": 0.30000001192092896,
+            "maxMs": 8.299999997019768,
+            "worstFrameMs": 16.900000005960464,
+            "nodes": 2274,
+            "scriptMs": 683.627,
+            "layoutMs": 272.32099999999997,
+            "styleMs": 45.690000000000005,
+            "taskMs": 1676.6610000000003
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 701.600000038743,
+            "p95Ms": 0.30000001192092896,
+            "maxMs": 8.299999997019768,
+            "worstFrameMs": 16.900000005960464,
+            "nodes": 2274,
+            "scriptMs": 679.9259999999999,
+            "layoutMs": 271.67199999999997,
+            "styleMs": 45.846000000000004,
+            "taskMs": 1683.397
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 699.6000001877546,
+            "p95Ms": 0.30000001192092896,
+            "maxMs": 8.5,
+            "worstFrameMs": 17,
+            "nodes": 2274,
+            "scriptMs": 676.394,
+            "layoutMs": 267.978,
+            "styleMs": 44.591,
+            "taskMs": 1665.0829999999999
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 746.8000001609325,
+            "p95Ms": 0.30000001192092896,
+            "maxMs": 8.600000008940697,
+            "worstFrameMs": 16.900000005960464,
+            "nodes": 2274,
+            "scriptMs": 724.214,
+            "layoutMs": 291.97399999999993,
+            "styleMs": 48.027,
+            "taskMs": 1791.3700000000001
+          }
+        ],
+        "bloodmark": [
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 243.9999998807907,
+            "p95Ms": 0.20000000298023224,
+            "maxMs": 5.5,
+            "worstFrameMs": 16.900000005960464,
+            "nodes": 1896,
+            "scriptMs": 263.67400000000004,
+            "layoutMs": 262.956,
+            "styleMs": 41.260999999999996,
+            "taskMs": 1304.6360000000002
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 261.30000023543835,
+            "p95Ms": 0.20000000298023224,
+            "maxMs": 5.5,
+            "worstFrameMs": 16.899999991059303,
+            "nodes": 1896,
+            "scriptMs": 284.382,
+            "layoutMs": 274.248,
+            "styleMs": 43.878,
+            "taskMs": 1370.797
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 242.8999999910593,
+            "p95Ms": 0.20000000298023224,
+            "maxMs": 5.5999999940395355,
+            "worstFrameMs": 17,
+            "nodes": 1896,
+            "scriptMs": 258.858,
+            "layoutMs": 248.49099999999999,
+            "styleMs": 37.153,
+            "taskMs": 1241.203
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 238.6000002026558,
+            "p95Ms": 0.19999998807907104,
+            "maxMs": 5.5,
+            "worstFrameMs": 16.899999991059303,
+            "nodes": 1896,
+            "scriptMs": 257.679,
+            "layoutMs": 248.559,
+            "styleMs": 37.532,
+            "taskMs": 1231.801
+          },
+          {
+            "updates": 5033,
+            "done": 5033,
+            "frames": 839,
+            "drawMs": 240.30000023543835,
+            "p95Ms": 0.19999998807907104,
+            "maxMs": 5.299999997019768,
+            "worstFrameMs": 16.899999991059303,
+            "nodes": 1896,
+            "scriptMs": 252.523,
+            "layoutMs": 245.394,
+            "styleMs": 37.047,
+            "taskMs": 1218.114
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+namespace bloodmark
+
+priv struct Note {
+    id: str
+    start: u64
+    end: u64 = 0
+}
+
+@derive(Copy)
+priv struct Usage {
+    number: u64 = 0
+    count: u64 = 0
+}
+
+priv struct NoteUses {
+    order: Vec<u64> = []
+    usage: Vec<Usage> = []
+}
+
+priv fn note_label_end(d: [u8]) -> u64 {
+    if !begins(d, "[^") { return 0 }
+    let end = label_end(d, 2)
+    if end == NONE || end == 2 { return 0 }
+    for c in d[2..end] {
+        if white(c) { return 0 }
+    }
+    if end - 2 > 999 && label_key(d[2..end]).is_empty() { return 0 }
+    end
+}
+
+// Footnotes store ranges in the same block sequence as the main document.
+// Skip them on the first pass and render only reachable definitions.
+priv fn open_note(label: [u8], mut b: Blocks) {
+    let index = b.refs.notes.len()
+    let key = label_key(label)
+    if !b.refs.note_index.contains(key) {
+        b.refs.note_index.insert(move key, index)
+    }
+    let id = std.bytes.Bytes.new()
+    uri(label, mut id)
+    b.events.push(.Note(index))
+    b.refs.notes.push(Note { id: std.bytes.Bytes.into_str_lossy(move id), start: b.events.len() })
+    b.frames.push(Frame { mark: '^', note: index, indent: 4 })
+}
+
+priv fn suffix(n: u64, mut out: std.bytes.Bytes) {
+    if n > 1 { out.push_byte('-'); out.push_u64(n) }
+}
+
+priv fn record_note_use(index: u64, mut uses: NoteUses) -> Usage {
+    if uses.usage.len() <= index {
+        uses.usage.reserve(index + 1 - uses.usage.len())
+        while uses.usage.len() <= index { uses.usage.push(Usage {}) }
+    }
+    let usage = uses.usage[index]
+    if usage.count == 0 {
+        uses.order.push(index)
+        usage.number = uses.order.len()
+    }
+    usage.count += 1
+    uses.usage[index] = usage
+    usage
+}
+
+priv fn write_note_ref(id: str, index: u64, mut uses: NoteUses, mut out: std.bytes.Bytes) {
+    let usage = record_note_use(index, mut uses)
+    out.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-")
+    out.push_str(id)
+    out.push_str("\" id=\"fnref-")
+    out.push_str(id)
+    suffix(usage.count, mut out)
+    out.push_str("\" data-footnote-ref>")
+    out.push_u64(usage.number)
+    out.push_str("</a></sup>")
+}
+
+priv fn backlinks(id: str, usage: Usage, mut out: std.bytes.Bytes) {
+    for n in 1..=usage.count {
+        if n > 1 { out.push_byte(' ') }
+        out.push_str("<a href=\"#fnref-")
+        out.push_str(id)
+        suffix(n, mut out)
+        out.push_str("\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"")
+        out.push_u64(usage.number)
+        suffix(n, mut out)
+        out.push_str("\" aria-label=\"Back to reference ")
+        out.push_u64(usage.number)
+        suffix(n, mut out)
+        out.push_str("\">\u{21a9}")
+        if n > 1 {
+            out.push_str("<sup class=\"footnote-ref\">")
+            out.push_u64(n)
+            out.push_str("</sup>")
+        }
+        out.push_str("</a>")
+    }
+}
+
+priv fn write_notes(b: Blocks, opts: Options, mut s: Inlines, mut out: std.bytes.Bytes) {
+    if s.notes.order.is_empty() { return }
+    let content = std.bytes.Bytes.new()
+    let spans: Vec<Span> = []
+    // References inside a footnote can discover more footnotes, or point
+    // back to earlier ones. Finish that worklist before writing backlinks.
+    while spans.len() < s.notes.order.len() {
+        let k = s.notes.order[spans.len()]
+        let start = content.len()
+        write_blocks(b, b.refs.notes[k].start, b.refs.notes[k].end, opts, mut s, mut content)
+        spans.push(Span { start, end: content.len() })
+    }
+    out.push_str("<section class=\"footnotes\" data-footnotes>\n<ol>\n")
+    for i in 0..spans.len() {
+        let index = s.notes.order[i]
+        let note = b.refs.notes[index]
+        let span = spans[i]
+        let body = content.view_range(span.start, span.end)
+        out.push_str("<li id=\"fn-")
+        out.push_str(note.id)
+        out.push_str("\">\n")
+        let in_para = note.start < note.end && b.events[note.end - 1] is .Paragraph(_, _, _)
+            && body.len() >= 5 && body[body.len() - 5..].eq("</p>\n")
+        if in_para {
+            out.push_bytes(body[..body.len() - 5])
+            out.push_byte(' ')
+        } else {
+            out.push_bytes(body)
+        }
+        backlinks(note.id, s.notes.usage[index], mut out)
+        if in_para { out.push_str("</p>") }
+        out.push_str("\n</li>\n")
+    }
+    out.push_str("</ol>\n</section>\n")
+    s.notes.order.clear()
+    s.notes.usage.clear()
+}

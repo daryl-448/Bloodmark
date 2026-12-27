@@ -1,0 +1,619 @@
+namespace bloodmark
+
+/// Result of one incremental live-rendering update.
+///
+/// The complete HTML for the prefix fed so far is always `stable_html()`
+/// (`stable_bytes` bytes) followed by `tail_html()` (`tail_bytes` bytes).
+///
+/// Relative to the previous update:
+/// - The first `kept_stable_blocks` blocks (`kept_stable_bytes` bytes) of
+///   `stable_html()` are unchanged and byte-identical to the previous stable prefix.
+/// - `invalidated` is true if `kept_stable_blocks` shrank relative to the previous
+///   update (for example, because a later link or footnote definition resolved an
+///   earlier reference such as `[!TIP]`).
+/// - Newly finalized stable HTML since the kept boundary is
+///   `stable_html()[kept_stable_bytes..stable_bytes]`.
+/// - When stable HTML is unchanged, `kept_tail_bytes` can also retain
+///   part of the open block. `apply` handles both boundaries.
+@derive(Copy, Eq)
+pub struct LiveUpdate {
+    pub stable_blocks: u64 = 0
+    pub stable_bytes: u64 = 0
+    pub tail_bytes: u64 = 0
+    pub kept_stable_blocks: u64 = 0
+    pub kept_stable_bytes: u64 = 0
+    pub kept_tail_bytes: u64 = 0
+    pub invalidated: bool = false
+}
+
+@derive(Copy)
+priv struct Unit {
+    event_end: u64 = 0
+    html_end: u64 = 0
+    ref_cost_end: u64 = 0
+}
+
+@derive(Copy)
+priv struct ContainerMark {
+    root: u64 = NONE
+    event: u64 = 0
+    html: u64 = 0
+    loose: bool = false
+}
+
+@derive(Copy)
+priv struct NoteUseEntry {
+    block: u64
+    note: u64
+}
+
+@derive(Copy)
+priv struct SavedFrame {
+    frame: Frame
+    loose: bool
+    end: u64
+}
+
+/// Incremental Markdown-to-HTML live renderer.
+///
+/// Preserves parsed and serialized completed top-level blocks across chunks,
+/// re-rendering only the mutable open tail (and footnotes if referenced) on
+/// each update. Later link reference and footnote definitions (committed or
+/// speculative) invalidate only the affected suffix so every visible prefix
+/// equals standalone `render(prefix, options)`.
+pub struct LiveRenderer {
+    priv options: Options
+    priv blocks: Blocks = Blocks {}
+    priv scratch: Inlines = Inlines {}
+    priv input: LineInput = LineInput {}
+    priv stable: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv tail_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv units: Vec<Unit> = []
+    priv ref_watches: Map<str, u64> = []
+    priv note_watches: Map<str, u64> = []
+    priv note_ref_log: Vec<NoteUseEntry> = []
+    priv stable_notes: NoteUses = NoteUses {}
+    priv saved_frames: Vec<SavedFrame> = []
+    priv committed_ref_keys: u64 = 0
+    priv committed_note_keys: u64 = 0
+    priv valid_stable_blocks: u64 = 0
+    priv first_budget_blocked: u64 = NONE
+    priv total_bytes: u64 = 0
+    priv last_budget_bytes: u64 = 0
+    priv fence: u8 = 0
+    priv plain: u8 = 0
+    priv spaces: u64 = 0
+    priv paragraph: ParagraphMark = ParagraphMark {}
+    priv container: ContainerMark = ContainerMark {}
+    priv table: TableMark = TableMark {}
+    priv finished: bool = false
+}
+
+pub fn LiveRenderer.new(options: Options) -> LiveRenderer {
+    LiveRenderer { options }
+}
+
+priv fn copy_notes(src: NoteUses, mut dst: NoteUses) {
+    dst.order.clear()
+    dst.usage.clear()
+    if src.order.is_empty() { return }
+    dst.order.reserve(src.order.len())
+    for idx in src.order { dst.order.push(idx) }
+    dst.usage.reserve(src.usage.len())
+    for u in src.usage { dst.usage.push(u) }
+}
+
+priv fn replay_notes(log: [NoteUseEntry], limit_block: u64, mut dst: NoteUses) {
+    dst.order.clear()
+    dst.usage.clear()
+    for entry in log {
+        if entry.block >= limit_block { break }
+        let _ = record_note_use(entry.note, mut dst)
+    }
+}
+
+priv fn next_top_level_end(b: Blocks, start: u64) -> Option<u64> {
+    if start >= b.events.len() { return .None }
+    match b.events[start] {
+        .Paragraph(_, _, _) | .Heading(_, _) | .Code(_, _) | .Html(_) | .Rule | .Table(_) => {
+            .Some(start + 1)
+        },
+        .Note(index) => {
+            let end = b.refs.notes[index].end
+            if end == 0 { .None } else { .Some(end) }
+        },
+        .Quote | .List(_, _) => {
+            let i = start
+            let depth: u64 = 0
+            while i < b.events.len() {
+                match b.events[i] {
+                    .Quote | .List(_, _) => {
+                        depth += 1
+                        i += 1
+                    },
+                    .EndQuote | .EndList(_) => {
+                        depth -= 1
+                        i += 1
+                        if depth == 0 { return .Some(i) }
+                    },
+                    .Note(idx) => {
+                        let end = b.refs.notes[idx].end
+                        if end == 0 { return .None }
+                        i = end
+                    },
+                    _ => i += 1
+                }
+            }
+            .None
+        },
+        _ => .None
+    }
+}
+
+priv fn earliest_watched(keys: [str], from: u64, watch_index: Map<str, u64>, limit: u64) -> u64 {
+    let cut = limit
+    let i = from
+    while i < keys.len() {
+        if watch_index.lookup(keys[i]) is .Some(block) {
+            if block < cut { cut = block }
+        }
+        i += 1
+    }
+    cut
+}
+
+// Maps preserve insertion order. Both definition labels and dependency
+// watches are monotone, so deleting from the back restores the checkpoint
+// without a second owned copy of every label.
+priv fn trim_labels(mut index: Map<str, u64>, len: u64) {
+    if index.len() <= len { return }
+    if len == 0 { index.clear(); return }
+    while index.len() > len {
+        let key = index.keys_view()[index.len() - 1].clone()
+        let _ = index.shift_remove(key)
+    }
+}
+
+priv fn trim_watches(mut index: Map<str, u64>, block: u64) {
+    let n = index.len()
+    while n > 0 && index.values_view()[n - 1] >= block { n -= 1 }
+    trim_labels(mut index, n)
+}
+
+priv fn prefix(r: LiveRenderer, blocks: u64) -> Unit {
+    if blocks == 0 { Unit {} } else { r.units[blocks - 1] }
+}
+
+priv fn truncate_stable(mut r: LiveRenderer, cut: u64) {
+    if cut >= r.units.len() { return }
+    r.units.truncate(cut)
+    r.stable.truncate(prefix(r, cut).html_end)
+    trim_watches(mut r.ref_watches, cut)
+    trim_watches(mut r.note_watches, cut)
+    let old = r.note_ref_log.len()
+    while !r.note_ref_log.is_empty() && r.note_ref_log[r.note_ref_log.len() - 1].block >= cut {
+        let _ = r.note_ref_log.pop() ?? break
+    }
+    if old != r.note_ref_log.len() { replay_notes(r.note_ref_log, cut, mut r.stable_notes) }
+    if r.first_budget_blocked >= cut { r.first_budget_blocked = NONE }
+}
+
+priv fn affected(r: LiveRenderer, refs: u64, notes: u64) -> u64 {
+    if r.blocks.refs.index.len() == refs && r.blocks.refs.note_index.len() == notes {
+        return r.units.len()
+    }
+    let label = r.blocks.refs.index.keys_view()
+    let note = r.blocks.refs.note_index.keys_view()
+    let cut = earliest_watched(label, refs, r.ref_watches, r.units.len())
+    earliest_watched(note, notes, r.note_watches, cut)
+}
+
+priv fn commit_units(mut r: LiveRenderer) -> u64 {
+    let cut = affected(r, r.committed_ref_keys, r.committed_note_keys)
+    r.committed_ref_keys = r.blocks.refs.index.len()
+    r.committed_note_keys = r.blocks.refs.note_index.len()
+    if r.total_bytes > r.last_budget_bytes { cut = std.num.min(cut, r.first_budget_blocked) }
+    truncate_stable(mut r, cut)
+    let retained = std.num.min(cut, r.valid_stable_blocks)
+
+    let prior = prefix(r, cut)
+    let ev = prior.event_end
+    // An open top-level container cannot produce a complete unit yet.
+    if !r.blocks.frames.is_empty() && ev == r.blocks.restart_event { return retained }
+    let next = next_top_level_end(r.blocks, ev)
+    if next.is_none() { return retained }
+    let budget = REF_ALLOWANCE + r.total_bytes * 8
+    copy_notes(r.stable_notes, mut r.scratch.notes)
+    r.scratch.track_deps = true
+    r.scratch.ref_budget = budget - prior.ref_cost_end
+    while next is .Some(end) {
+        let block = r.units.len()
+        r.scratch.budget_blocked = false
+        write_blocks(r.blocks, ev, end, r.options, mut r.scratch, mut r.stable)
+        if r.scratch.budget_blocked && r.first_budget_blocked == NONE {
+            r.first_budget_blocked = block
+        }
+        for key in r.scratch.missed_refs {
+            let _ = r.ref_watches.ensure_str(key, block)
+        }
+        for key in r.scratch.missed_notes {
+            let _ = r.note_watches.ensure_str(key, block)
+        }
+        for note in r.scratch.used_notes {
+            r.note_ref_log.push(NoteUseEntry { block, note })
+        }
+        r.scratch.missed_refs.clear()
+        r.scratch.missed_notes.clear()
+        r.scratch.used_notes.clear()
+        r.units.push(Unit { event_end: end, html_end: r.stable.len(),
+            ref_cost_end: budget - r.scratch.ref_budget })
+        ev = end
+        next = next_top_level_end(r.blocks, ev)
+    }
+    r.last_budget_bytes = r.total_bytes
+    r.scratch.track_deps = false
+    copy_notes(r.scratch.notes, mut r.stable_notes)
+    retained
+}
+
+// Only these parts of the block parser can change when a partial line is
+// parsed and closed at a speculative EOF. Existing text and events are append-only.
+priv struct Checkpoint {
+    text: u64
+    events: u64
+    loose: u64
+    refs: u64
+    notes: u64
+    labels: u64
+    leaf: Leaf
+    blank: bool
+    restart: u64
+}
+
+priv fn checkpoint(mut r: LiveRenderer) -> Checkpoint {
+    r.saved_frames.clear()
+    for f in r.blocks.frames {
+        let loose = f.list != NONE && r.blocks.loose[f.list]
+        let end: u64 = if f.note == NONE { 0 } else { r.blocks.refs.notes[f.note].end }
+        r.saved_frames.push(SavedFrame { frame: f, loose, end })
+    }
+    Checkpoint {
+        text: r.blocks.text.len(), events: r.blocks.events.len(), loose: r.blocks.loose.len(),
+        refs: r.blocks.refs.entries.len(), notes: r.blocks.refs.notes.len(),
+        labels: r.blocks.refs.note_index.len(), leaf: r.blocks.leaf,
+        blank: r.blocks.blank_line, restart: r.blocks.restart_event
+    }
+}
+
+priv fn restore(mut r: LiveRenderer, saved: Checkpoint) {
+    trim_labels(mut r.blocks.refs.index, saved.refs)
+    trim_labels(mut r.blocks.refs.note_index, saved.labels)
+    r.blocks.refs.entries.truncate(saved.refs)
+    r.blocks.refs.notes.truncate(saved.notes)
+    r.blocks.loose.truncate(saved.loose)
+    r.blocks.frames.clear()
+    for item in r.saved_frames {
+        let f = item.frame
+        if f.list != NONE { r.blocks.loose[f.list] = item.loose }
+        if f.note != NONE { r.blocks.refs.notes[f.note].end = item.end }
+        r.blocks.frames.push(f)
+    }
+    r.blocks.events.truncate(saved.events)
+    r.blocks.text.truncate(saved.text)
+    r.blocks.leaf = saved.leaf
+    r.blocks.blank_line = saved.blank
+    r.blocks.restart_event = saved.restart
+}
+
+priv fn update(mut r: LiveRenderer, retained: u64, valid: u64) -> LiveUpdate {
+    let kept = std.num.min(retained, valid)
+    let invalidated = kept < r.valid_stable_blocks
+    r.valid_stable_blocks = valid
+    LiveUpdate {
+        stable_blocks: valid, stable_bytes: prefix(r, valid).html_end,
+        tail_bytes: r.tail_buf.len(), kept_stable_blocks: kept,
+        kept_stable_bytes: prefix(r, kept).html_end, invalidated
+    }
+}
+
+priv fn begin_tail(mut r: LiveRenderer, valid: u64) -> u64 {
+    let prior = prefix(r, valid)
+    r.scratch.ref_budget = REF_ALLOWANCE + r.total_bytes * 8 - prior.ref_cost_end
+    if valid == r.units.len() { copy_notes(r.stable_notes, mut r.scratch.notes) }
+    else { replay_notes(r.note_ref_log, valid, mut r.scratch.notes) }
+    prior.event_end
+}
+
+// The same row writer serves batch, stateful, and flat-memory hosts. A
+// retained row prefix is valid only while this is still the same root table
+// with no definitions or footnotes that could change an earlier cell.
+priv fn preview_table(mut r: LiveRenderer, retained: u64) -> LiveUpdate {
+    let valid = r.units.len()
+    let d = r.blocks.text.view_range(r.blocks.leaf.start, r.blocks.text.len())
+    let prev = r.table
+    let keep: u64 = 0
+    if prev.html != NONE && retained == valid && prev.line < d.len() {
+        keep = prev.html
+        r.tail_buf.truncate(keep)
+        let body = d[prev.line..]
+        let rows = table_rows(d[prev.rule.start..prev.rule.end], prev.padding + body.len())
+        r.table = write_body(body, mut rows, r.options, r.blocks.refs, mut r.scratch, mut r.tail_buf)
+        r.table.line += prev.line
+        r.table.rule = prev.rule
+    } else {
+        r.tail_buf.clear()
+        r.table = write_table(d, r.options, r.blocks.refs, mut r.scratch, mut r.tail_buf)
+    }
+    let result = update(mut r, retained, valid)
+    result.kept_tail_bytes = keep
+    result
+}
+
+// A permanent frame can retain all siblings before its current item.
+// Loosening a list changes earlier paragraphs, so keep its old prefix
+// only if the speculative parse agrees on tightness. A quote can retain
+// closed children when it is the only container open at the checkpoint.
+priv fn container_mark(r: LiveRenderer, saved: Checkpoint) -> ContainerMark {
+    if r.saved_frames.is_empty() || !r.blocks.refs.entries.is_empty()
+        || !r.blocks.refs.notes.is_empty() { return ContainerMark {} }
+    let f = r.saved_frames[0].frame
+    if f.list != NONE {
+        return ContainerMark { root: saved.restart, event: f.item - 1, loose: r.blocks.loose[f.list] }
+    }
+    if f.mark == '>' && r.saved_frames.len() == 1 {
+        return ContainerMark { root: saved.restart, event: saved.events }
+    }
+    ContainerMark {}
+}
+
+priv fn render_tail_snapshot(mut r: LiveRenderer, retained: u64) -> LiveUpdate {
+    let valid = r.units.len()
+    let previous = r.container
+    r.container = ContainerMark {}
+    if r.input.tail.is_empty() && r.blocks.frames.is_empty() && r.blocks.leaf.kind is .None
+        && prefix(r, valid).event_end == r.blocks.events.len() {
+        r.tail_buf.clear()
+        r.table = TableMark {}
+        if !r.stable_notes.order.is_empty() {
+            let _ = begin_tail(mut r, valid)
+            write_notes(r.blocks, r.options, mut r.scratch, mut r.tail_buf)
+        }
+        return update(mut r, retained, valid)
+    }
+
+    let saved = checkpoint(mut r)
+    if !r.input.tail.is_empty() { parse_line(r.input.tail, r.options.gfm, mut r.blocks) }
+    if r.blocks.leaf.kind is .Table && r.blocks.frames.is_empty()
+        && r.blocks.refs.entries.is_empty() && r.blocks.refs.notes.is_empty()
+        && prefix(r, valid).event_end == r.blocks.events.len() {
+        let result = preview_table(mut r, retained)
+        restore(mut r, saved)
+        return result
+    }
+    r.table = TableMark {}
+    // A speculative closing marker is not an open fence. Inspect the leaf
+    // after the partial line, before the ordinary EOF close below.
+    if open_code(r.blocks) && r.first_budget_blocked == NONE
+        && r.stable_notes.order.is_empty() {
+        r.fence = r.blocks.leaf.fence
+    }
+    let paragraph = r.blocks.leaf.kind is .Paragraph
+    close_to(mut r.blocks, 0, r.options.gfm)
+    valid = affected(r, saved.refs, saved.labels)
+    let start = begin_tail(mut r, valid)
+    let keep: u64 = 0
+    r.container = container_mark(r, saved)
+    if r.container.root != NONE && retained == valid && previous.root == r.container.root
+        && previous.loose == r.container.loose && previous.event <= r.container.event {
+        start = previous.event
+        keep = previous.html
+    }
+    r.tail_buf.truncate(keep)
+    if r.container.root != NONE {
+        write_blocks(r.blocks, start, r.container.event, r.options, mut r.scratch, mut r.tail_buf)
+        start = r.container.event
+        r.container.html = r.tail_buf.len()
+    }
+    if paragraph && saved.leaf.kind is .None && r.saved_frames.is_empty()
+        && start == saved.events && r.blocks.refs.entries.is_empty() && r.blocks.refs.notes.is_empty()
+        && watch_paragraph(r.input.tail) {
+        r.scratch.paragraph_split = 0
+    }
+    write_blocks(r.blocks, start, r.blocks.events.len(), r.options, mut r.scratch, mut r.tail_buf)
+    if !r.scratch.notes.order.is_empty() {
+        write_notes(r.blocks, r.options, mut r.scratch, mut r.tail_buf)
+    }
+    if r.scratch.paragraph_split != NONE {
+        r.paragraph = mark_paragraph(r.input.tail, r.tail_buf, mut r.scratch)
+    }
+    if paragraph && r.paragraph.input == 0 && r.blocks.refs.entries.is_empty() && r.blocks.refs.notes.is_empty() {
+        let line = r.input.tail.view_of()
+        let end = trim_end(line)
+        r.plain = plain_kind(line[..end], r.tail_buf)
+        r.spaces = line.len() - end
+    }
+    restore(mut r, saved)
+    let result = update(mut r, retained, valid)
+    result.kept_tail_bytes = keep
+    result
+}
+
+/// Append a UTF-8 chunk and immediately show the HTML for the prefix.
+/// After finish(), a nonempty chunk starts a new independent document.
+pub fn LiveRenderer.feed(mut r: LiveRenderer, chunk: str) -> LiveUpdate {
+    if chunk.is_empty() {
+        let valid = r.valid_stable_blocks
+        let same = update(mut r, valid, valid)
+        same.kept_tail_bytes = r.tail_buf.len()
+        return same
+    }
+    if r.finished { r.reset() }
+    let previous = r.input.tail.len()
+    let had_lf = previous == 0
+    let code = r.fence != 0 && continues_code(r.fence, r.blocks.leaf.length, r.input.tail, chunk)
+    r.total_bytes += chunk.len()
+    let begin = begin_chunk(mut r.input, chunk)
+    let i = begin
+    let completed = false
+    while i < chunk.len() {
+        i = next_line(mut r.input, chunk, i, false, r.options.gfm, mut r.blocks)
+        if i != NONE { completed = true }
+    }
+    if code {
+        let keep = r.tail_buf.len() - CODE_END.len() - 1
+        r.tail_buf.truncate(keep)
+        let _ = write_code_delta(chunk[begin..], had_lf, r.input.tail.is_empty(), mut r.tail_buf)
+        let result = update(mut r, r.units.len(), r.units.len())
+        result.kept_tail_bytes = keep
+        return result
+    }
+    r.fence = 0
+    if r.paragraph.input > 0 && !completed {
+        let keep = r.paragraph.html
+        r.tail_buf.truncate(keep)
+        let line = r.input.tail.view_of()
+        let more = extend_paragraph(line[r.paragraph.input..], r.options, r.blocks.refs,
+            mut r.scratch, mut r.tail_buf)
+        r.paragraph.input += more.input
+        r.paragraph.html += more.html
+        let result = update(mut r, r.units.len(), r.units.len())
+        result.kept_tail_bytes = keep
+        return result
+    }
+    r.paragraph = ParagraphMark {}
+    if r.plain != 0 && !completed
+        && plain_end(r.input.tail, previous, previous - r.spaces) is .Some(stop) {
+        let ending = closing(r.plain)
+        let keep = r.tail_buf.len() - ending.len()
+        let line = r.input.tail.view_of()
+        let start = previous - r.spaces
+        r.spaces = line.len() - stop
+        r.tail_buf.truncate(keep)
+        r.tail_buf.push_bytes(line[start..stop])
+        r.tail_buf.push_str(ending)
+        let result = update(mut r, r.units.len(), r.units.len())
+        result.kept_tail_bytes = keep
+        return result
+    }
+    r.plain = 0
+    // Without a physical line ending, only the speculative parse can
+    // change, unless extra input unblocks the link expansion budget.
+    let retained = if completed || r.first_budget_blocked != NONE {
+        commit_units(mut r)
+    } else { r.valid_stable_blocks }
+    render_tail_snapshot(mut r, retained)
+}
+
+/// Finalize all remaining input and footnotes into stable_html(). Idempotent.
+pub fn LiveRenderer.finish(mut r: LiveRenderer) -> LiveUpdate {
+    if r.finished { return update(mut r, r.units.len(), r.units.len()) }
+    finish_line(mut r.input, r.options.gfm, mut r.blocks)
+    close_to(mut r.blocks, 0, r.options.gfm)
+    let retained = commit_units(mut r)
+    r.tail_buf.clear()
+    if !r.stable_notes.order.is_empty() {
+        let end = begin_tail(mut r, r.units.len())
+        let before = r.stable.len()
+        write_notes(r.blocks, r.options, mut r.scratch, mut r.stable)
+        if r.stable.len() > before {
+            let cost = prefix(r, r.units.len()).ref_cost_end
+            r.units.push(Unit { event_end: end, html_end: r.stable.len(), ref_cost_end: cost })
+        }
+    }
+    r.finished = true
+    update(mut r, retained, r.units.len())
+}
+
+/// Clear document state for a new independent document while reusing allocations.
+pub fn LiveRenderer.reset(mut r: LiveRenderer) {
+    r.blocks.text.clear()
+    r.blocks.events.clear()
+    r.blocks.frames.clear()
+    r.blocks.loose.clear()
+    if !r.blocks.refs.entries.is_empty() {
+        r.blocks.refs.index.clear()
+        r.blocks.refs.entries.clear()
+    }
+    if !r.blocks.refs.notes.is_empty() {
+        r.blocks.refs.note_index.clear()
+        r.blocks.refs.notes.clear()
+    }
+    r.blocks.leaf = Leaf {}
+    r.blocks.blank_line = false
+    r.blocks.restart_event = NONE
+    r.scratch.notes.order.clear()
+    r.scratch.notes.usage.clear()
+    r.scratch.ref_budget = REF_ALLOWANCE
+    r.scratch.track_deps = false
+    r.scratch.budget_blocked = false
+    r.scratch.missed_refs.clear()
+    r.scratch.missed_notes.clear()
+    r.scratch.used_notes.clear()
+    r.input.tail.clear()
+    r.stable.clear()
+    r.tail_buf.clear()
+    r.units.clear()
+    r.ref_watches.clear()
+    r.note_watches.clear()
+    r.note_ref_log.clear()
+    r.stable_notes.order.clear()
+    r.stable_notes.usage.clear()
+    r.saved_frames.clear()
+    r.committed_ref_keys = 0
+    r.committed_note_keys = 0
+    r.valid_stable_blocks = 0
+    r.first_budget_blocked = NONE
+    r.total_bytes = 0
+    r.last_budget_bytes = 0
+    r.fence = 0
+    r.plain = 0
+    r.spaces = 0
+    r.paragraph = ParagraphMark {}
+    r.container = ContainerMark {}
+    r.table = TableMark {}
+    r.input.skip_lf = false
+    r.input.started = false
+    r.finished = false
+}
+
+/// Currently valid stable HTML prefix (`0..update.stable_bytes`).
+pub fn LiveRenderer.stable_html(r: LiveRenderer) -> [u8] {
+    r.stable.view_range(0, prefix(r, r.valid_stable_blocks).html_end)
+}
+
+/// Currently rendered mutable tail HTML (`0..update.tail_bytes`).
+pub fn LiveRenderer.tail_html(r: LiveRenderer) -> [u8] {
+    r.tail_buf.view_of()
+}
+
+/// Rendered HTML bytes of one valid stable top-level block (`index < stable_blocks`).
+pub fn LiveRenderer.block_html(r: LiveRenderer, index: u64) -> [u8] {
+    assert index < r.valid_stable_blocks
+    let unit = r.units[index]
+    r.stable.view_range(prefix(r, index).html_end, unit.html_end)
+}
+
+/// Number of bytes to retain from the preceding HTML view.
+pub fn LiveUpdate.keep_bytes(u: LiveUpdate) -> u64 {
+    u.kept_stable_bytes + u.kept_tail_bytes
+}
+
+/// Append only the replacement suffix. The receiver keeps the first
+/// change.keep_bytes() bytes of its previous view and appends this patch.
+pub fn LiveRenderer.write_patch(r: LiveRenderer, change: LiveUpdate, mut out: std.bytes.Bytes) {
+    out.push_bytes(r.stable_html()[change.kept_stable_bytes..])
+    out.push_bytes(r.tail_html()[change.kept_tail_bytes..])
+}
+
+/// Apply the most recent update to a buffer holding the previous complete
+/// view. Start with an empty buffer and apply every update in order.
+pub fn LiveRenderer.apply(r: LiveRenderer, change: LiveUpdate, mut out: std.bytes.Bytes) {
+    out.truncate(change.keep_bytes())
+    r.write_patch(change, mut out)
+}
+
+/// Append the full HTML of the current prefix into `out` without clearing `out`.
+pub fn LiveRenderer.write_html(r: LiveRenderer, mut out: std.bytes.Bytes) {
+    out.push_bytes(r.stable_html())
+    out.push_bytes(r.tail_html())
+}

@@ -1,0 +1,179 @@
+namespace bloodmark
+
+@derive(Copy)
+priv enum Align { None, Left, Right, Center }
+
+// Consume one optional leading pipe. A terminating pipe belongs to the
+// cell before it, so an explicit empty last cell needs two pipes.
+priv fn row_start(d: [u8]) -> u64 {
+    let at = skip_space(d, 0)
+    if at < d.len() && d[at] == '|' { at + 1 } else { at }
+}
+
+priv fn cell_end(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() {
+        i = d.find_byte2(i, d.len(), '\\', '|')
+        if i == d.len() || d[i] == '|' { return i }
+        if i + 1 < d.len() && (d[i + 1] == '|' || d[i + 1] == '\\') { i += 1 }
+        i += 1
+    }
+    i
+}
+
+priv fn alignment(cell: [u8]) -> Option<Align> {
+    let i = skip_space(cell, 0)
+    let left = i < cell.len() && cell[i] == ':'
+    if left { i += 1 }
+    let end = run_end(cell, i, '-')
+    if i == end { return .None }
+    let right = end < cell.len() && cell[end] == ':'
+    if right { end += 1 }
+    if skip_space(cell, end) != cell.len() { return .None }
+    if left && right { return .Some(.Center) }
+    if left { return .Some(.Left) }
+    if right { return .Some(.Right) }
+    .Some(.None)
+}
+
+priv fn table_separator(header: [u8], line: [u8]) -> bool {
+    if line[0] != '|' && line[0] != ':' && line[0] != '-' { return false }
+    if line.find_byte(0, line.len(), '|') == line.len() { return false }
+    let a = header[..trim_end(header)]
+    let b = line[..trim_end(line)]
+    let i = row_start(a)
+    let j = row_start(b)
+    if i == a.len() { return false }
+    while i < a.len() && j < b.len() {
+        let k = cell_end(b, j)
+        if alignment(b[j..k]).is_none() { return false }
+        i = cell_end(a, i) + 1
+        j = k + 1
+    }
+    i >= a.len() && j >= b.len()
+}
+
+priv fn write_cell(d: [u8], opts: Options, refs: Definitions, mut buf: std.bytes.Bytes,
+                   mut s: Inlines, mut out: std.bytes.Bytes) {
+    let a = skip_space(d, 0)
+    let b = trim_end(d)
+    if a >= b { return }
+    let i = d.find(a, b, "\\|")
+    if i == b {
+        inlines(d[a..b], opts, refs, mut s, mut out)
+        return
+    }
+    buf.clear()
+    while i < b {
+        buf.push_bytes(d[a..i])
+        buf.push_byte('|')
+        a = i + 2
+        i = d.find(a, b, "\\|")
+    }
+    buf.push_bytes(d[a..b])
+    inlines(buf, opts, refs, mut s, mut out)
+}
+
+// A very wide header and many short rows must not amplify quadratically.
+// One shared padding budget covers the header and every body row.
+priv struct TableRows {
+    // A live window reconstructs this row plan on each table update.
+    // Keep common widths inline without imposing a column limit.
+    align: [Align; 16] = [Align.None; 16]
+    wide: Vec<Align> = []
+    columns: u64 = 0
+    buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    padding: u64
+}
+
+priv fn table_rows(rule: [u8], padding: u64) -> TableRows {
+    let rows = TableRows { padding }
+    let pos = row_start(rule)
+    let stop = trim_end(rule)
+    while pos < stop {
+        let k = cell_end(rule, pos)
+        let align = alignment(rule[pos..k]) ?? Align.None
+        if rows.columns < rows.align.len() { rows.align[rows.columns] = align }
+        else { rows.wide.push(align) }
+        rows.columns += 1
+        pos = k + 1
+    }
+    move rows
+}
+
+priv fn write_row(mut rows: TableRows, row: [u8], head: bool, opts: Options,
+                  refs: Definitions, mut s: Inlines, mut out: std.bytes.Bytes) {
+    let i = row_start(row)
+    let limit = trim_end(row)
+    out.push_str("<tr>\n")
+    for index in 0..rows.columns {
+        if i >= limit {
+            if rows.padding == 0 { break }
+            rows.padding -= 1
+        }
+        if head { out.push_str("<th") } else { out.push_str("<td") }
+        let column = if index < rows.align.len() { rows.align[index] }
+                     else { rows.wide[index - rows.align.len()] }
+        match column {
+            .Left => out.push_str(" align=\"left\""),
+            .Right => out.push_str(" align=\"right\""),
+            .Center => out.push_str(" align=\"center\""),
+            .None => ()
+        }
+        out.push_byte('>')
+        if i < limit {
+            let k = cell_end(row, i)
+            write_cell(row[i..k], opts, refs, mut rows.buf, mut s, mut out)
+            i = k + 1
+        }
+        if head { out.push_str("</th>\n") } else { out.push_str("</td>\n") }
+    }
+    out.push_str("</tr>\n")
+}
+
+// Resume at the LF preceding the last (possibly incomplete) row. Padding
+// is what would remain if the table ended immediately before that LF.
+@derive(Copy)
+priv struct TableMark {
+    rule: Span = Span {}
+    line: u64 = 0
+    // Zero is valid when replacing only the final row of a flat window.
+    html: u64 = NONE
+    padding: u64 = 0
+}
+
+priv fn write_body(d: [u8], mut rows: TableRows, opts: Options,
+                   refs: Definitions, mut s: Inlines, mut out: std.bytes.Bytes) -> TableMark {
+    let mark = TableMark {}
+    let i: u64 = 0
+    while i < d.len() {
+        let end = d.find_byte(i + 1, d.len(), '\n')
+        if end == d.len() && rows.padding >= d.len() - i {
+            mark = TableMark { line: i, html: out.len(), padding: rows.padding - (d.len() - i) }
+        }
+        write_row(mut rows, d[i + 1..end], false, opts, refs, mut s, mut out)
+        i = end
+    }
+    out.push_str("</tbody>\n</table>\n")
+    // Growing the table can restore previously omitted padding cells.
+    if rows.padding == 0 { TableMark {} } else { mark }
+}
+
+priv fn write_table(d: [u8], opts: Options, refs: Definitions,
+                    mut s: Inlines, mut out: std.bytes.Bytes) -> TableMark {
+    let first = d.find_byte(0, d.len(), '\n')
+    let next = d.find_byte(first + 1, d.len(), '\n')
+    let rows = table_rows(d[first + 1..next], 1024 + d.len())
+    out.push_str("<table>\n<thead>\n")
+    write_row(mut rows, d[..first], true, opts, refs, mut s, mut out)
+    out.push_str("</thead>\n")
+    if next == d.len() {
+        out.push_str("</table>\n")
+        return TableMark {}
+    }
+    out.push_str("<tbody>\n")
+    let mark = write_body(d[next..], mut rows, opts, refs, mut s, mut out)
+    mark.line += next
+    mark.rule = Span { start: first + 1, end: next }
+    mark
+}

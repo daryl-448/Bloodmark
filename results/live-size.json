@@ -1,0 +1,35 @@
+{
+  "flowdown": {
+    "eager": 44887,
+    "deferred": 79272
+  },
+  "adapter": {
+    "eager": 691,
+    "deferred": 0
+  },
+  "bloodmark": {
+    "bytes": 175704,
+    "gzipBytes": 70894
+  },
+  "fast": {
+    "bytes": 289585,
+    "gzipBytes": 93547
+  },
+  "liveAdapter": {
+    "eager": 1631,
+    "deferred": 0
+  },
+  "live": {
+    "bytes": 314251,
+    "gzipBytes": 103660
+  },
+  "compact": {
+    "bytes": 190708,
+    "gzipBytes": 77697
+  },
+  "initialGzipBytes": {
+    "flowdown": 44887,
+    "live": 105291,
+    "compact": 79328
+  }
+}

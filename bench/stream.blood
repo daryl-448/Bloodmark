@@ -1,0 +1,154 @@
+namespace bloodmark.timing.stream
+
+// The upstream long-100k reply is ASCII. Here 20 JS code units, scalars,
+// and UTF-8 bytes therefore have exactly the same boundaries.
+priv const FRAME: u64 = 20
+
+priv fn preview_live(doc: str, apply: bool, mut r: bloodmark.LiveRenderer,
+                     mut view_buf: std.bytes.Bytes) -> u64 {
+    r.reset()
+    view_buf.clear()
+    let begin: u64 = 0
+    let total: u64 = 0
+    while begin < doc.len() {
+        let end = std.num.min(begin + FRAME, doc.len())
+        let update = r.feed(doc[begin..end])
+        if apply {
+            r.apply(update, mut view_buf)
+            total += view_buf.len().black_box()
+        } else {
+            total += (update.stable_bytes + update.tail_bytes).black_box()
+        }
+        begin = end
+    }
+    let end = r.finish()
+    if apply {
+        r.apply(end, mut view_buf)
+        return total + view_buf.len().black_box()
+    }
+    total + end.stable_bytes.black_box()
+}
+
+// Rebuild the consumer's view from only the changed bytes. Compare against
+// an independent, non-incremental render at every visible prefix.
+priv fn verify_live(doc: str, opts: bloodmark.Options) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let r = bloodmark.LiveRenderer.new(opts)
+    let batch = bloodmark.Renderer.new(opts)
+    let view_buf = std.bytes.Bytes.new()
+    let expected = std.bytes.Bytes.new()
+    let updates: u64 = 0
+    let changed: u64 = 0
+    let bytes: u64 = 0
+    let full: u64 = 0
+    let begin: u64 = 0
+    while begin < doc.len() {
+        let end = std.num.min(begin + FRAME, doc.len())
+        let u = r.feed(doc[begin..end])
+        expected.clear()
+        batch.render(doc[..end], mut expected)
+        if !expected.view_of().eq(view_buf) { changed += 1 }
+        let kept = u.keep_bytes()
+        view_buf.truncate(kept)
+        for i in u.kept_stable_blocks..u.stable_blocks { view_buf.push_bytes(r.block_html(i)) }
+        if !view_buf.view_range(0, u.stable_bytes).eq(r.stable_html()) { return 1 }
+        view_buf.push_bytes(r.tail_html()[u.kept_tail_bytes..])
+        if !view_buf.view_of().eq(expected) {
+            std.sys.Stdio.eprintln("Live update mismatch after $end bytes")
+            return 1
+        }
+        bytes += view_buf.len() - kept
+        full += view_buf.len()
+        updates += 1
+        begin = end
+    }
+    let final = r.finish()
+    view_buf.clear()
+    r.write_html(mut view_buf)
+    if final.tail_bytes != 0 || !view_buf.view_of().eq(expected) { return 1 }
+    std.sys.Stdio.write_out("$updates $changed $bytes $full\n")?
+    0
+}
+
+priv fn stream(doc: str, preview: bool, mut out: std.bytes.Bytes) -> u64 {
+    let r = bloodmark.Renderer.new(bloodmark.Options { gfm: true })
+    let begin: u64 = 0
+    let total: u64 = 0
+    out.clear()
+    while begin < doc.len() {
+        let end = std.num.min(begin + FRAME, doc.len())
+        if preview {
+            out.clear()
+            r.render(doc[..end], mut out)
+        } else {
+            r.feed(doc[begin..end], mut out)
+        }
+        total += out.len().black_box()
+        begin = end
+    }
+    if !preview { r.finish(mut out) }
+    total + out.len().black_box()
+}
+
+pub fn main() -> u8 fails {std.sys.IoError, std.Malformed, std.Overflow} {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        // The profiler starts multiple processes without forwarding stdin.
+        let doc = if args.len() > 2 { std.sys.Fs.read_text(args[2])? }
+                  else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()? }
+        let bytes: [u8] = doc
+        for ch in bytes {
+            if ch >= 128 { return 2 }
+        }
+        let opts = bloodmark.Options { gfm: true }
+        let out = std.bytes.Bytes.new()
+        if args[0] == "check-live" { return verify_live(doc, opts)? }
+        if args[0] == "live" || args[0] == "apply" {
+            let apply = args[0] == "apply"
+            let r = bloodmark.LiveRenderer.new(opts)
+            let count = std.num.parse_u64(args[1])?
+            let _ = preview_live(doc, apply, mut r, mut out)
+            let sum: u64 = 0
+            let start = std.perf.now_ns()
+            for _ in 0..count { sum += preview_live(doc, apply, mut r, mut out) }
+            let ns = std.perf.now_ns() - start
+            if !r.stable_html().eq(bloodmark.render(doc, opts)) { return 1 }
+            if apply && !out.view_of().eq(r.stable_html()) { return 1 }
+            std.sys.Stdio.write_out("$ns $sum\n")?
+            return 0
+        }
+        if args[0] == "check" {
+            let r = bloodmark.Renderer.new(opts)
+            let begin: u64 = 0
+            let emitted: u64 = 0
+            let first: u64 = 0
+            while begin < doc.len() {
+                let end = std.num.min(begin + FRAME, doc.len())
+                let before = out.len()
+                r.feed(doc[begin..end], mut out)
+                if out.len() > before {
+                    if emitted == 0 { first = end }
+                    emitted += 1
+                }
+                begin = end
+            }
+            let early = out.len()
+            r.finish(mut out)
+            if !out.view_of().eq(bloodmark.render(doc, opts)) { return 1 }
+            let size = out.len()
+            std.sys.Stdio.write_out("$emitted $first $early $size\n")?
+            return 0
+        }
+        let preview = args[0] == "prefix"
+        let count = std.num.parse_u64(args[1])?
+        let _ = stream(doc, preview, mut out)
+        let sum: u64 = 0
+        let start = std.perf.now_ns()
+        for _ in 0..count {
+            sum += stream(doc, preview, mut out)
+        }
+        let ns = std.perf.now_ns() - start
+        if !out.view_of().eq(bloodmark.render(doc, opts)) { return 1 }
+        std.sys.Stdio.write_out("$ns $sum\n")?
+        0
+    }
+}

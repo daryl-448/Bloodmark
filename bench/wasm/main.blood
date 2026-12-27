@@ -1,0 +1,14 @@
+namespace bloodmark.webbench
+
+// Benchmark host boundary. Both slices live in Wasm memory and belong
+// to the caller. A short destination returns the space required for a retry.
+@export("render")
+pub fn render(source: [u8], mut dest: [u8]) -> u32 {
+    let doc = std.bytes.to_str(source) ?? return std.u32.MAX
+    let html = bloodmark.render(doc, bloodmark.Options { gfm: true })
+    let data: [u8] = html
+    if dest.len() >= data.len() {
+        for i in 0..data.len() { dest[i] = data[i] }
+    }
+    data.len().to_u32()
+}

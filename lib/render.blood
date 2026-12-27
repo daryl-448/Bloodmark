@@ -1,0 +1,190 @@
+namespace bloodmark
+
+/// Raw HTML and arbitrary link schemes are opt-in, even when GFM is enabled.
+@derive(Copy)
+pub struct Options {
+    pub gfm: bool = false
+    pub trusted: bool = false
+}
+
+/// Incremental input. All emitted bytes are final. A possible reference
+/// link can defer the rest of a document until the last definition is known.
+pub struct Renderer {
+    priv options: Options
+    priv blocks: Blocks = Blocks {}
+    priv scratch: Inlines = Inlines {}
+    priv input: LineInput = LineInput {}
+    priv deferred: bool = false
+}
+
+pub fn Renderer.new(options: Options) -> Renderer { Renderer { options } }
+
+priv fn newline(base: u64, mut out: std.bytes.Bytes) {
+    if out.len() > base && out.byte(out.len() - 1) != '\n' { out.push_byte('\n') }
+}
+
+priv fn write_blocks(b: Blocks, first: u64, stop: u64, opts: Options,
+                    mut s: Inlines, mut out: std.bytes.Bytes) {
+    let base = out.len()
+    let d = b.text.view_of()
+    let i = first
+    while i < stop {
+        let event = b.events[i]
+        i += 1
+        match event {
+            .Note(index) => i = b.refs.notes[index].end,
+            .Paragraph(span, parent, task) => {
+                let tight = parent != NONE && !b.loose[parent]
+                if !tight { newline(base, mut out); out.push_str("<p>") }
+                if task > 0 {
+                    out.push_str("<input ")
+                    if task == 2 { out.push_str("checked=\"\" ") }
+                    out.push_str("disabled=\"\" type=\"checkbox\"> ")
+                }
+                inlines(d[span.start..span.end], opts, b.refs, mut s, mut out)
+                if !tight { out.push_str("</p>\n") }
+            },
+            .Heading(span, level) => {
+                newline(base, mut out)
+                out.push_str("<h")
+                out.push_byte('0' + level)
+                out.push_byte('>')
+                inlines(d[span.start..span.end], opts, b.refs, mut s, mut out)
+                out.push_str("</h")
+                out.push_byte('0' + level)
+                out.push_str(">\n")
+            },
+            .Code(span, lang) => {
+                newline(base, mut out)
+                out.push_str("<pre><code")
+                if lang.end > lang.start {
+                    out.push_str(" class=\"language-")
+                    escape(d[lang.start..lang.end], mut out)
+                    out.push_byte('"')
+                }
+                out.push_byte('>')
+                escape(d[span.start..span.end], mut out)
+                out.push_str("</code></pre>\n")
+            },
+            .Html(span) => {
+                newline(base, mut out)
+                raw_html(d[span.start..span.end], opts, mut out)
+            },
+            .Rule => { newline(base, mut out); out.push_str("<hr />\n") },
+            .Quote => { newline(base, mut out); out.push_str("<blockquote>\n") },
+            .EndQuote => { newline(base, mut out); out.push_str("</blockquote>\n") },
+            .List(numbered, start) => {
+                newline(base, mut out)
+                if !numbered { out.push_str("<ul>\n") }
+                else if start == 1 { out.push_str("<ol>\n") }
+                else {
+                    out.push_str("<ol start=\"")
+                    out.push_u64(start)
+                    out.push_str("\">\n")
+                }
+            },
+            .EndList(numbered) => {
+                if numbered { out.push_str("</ol>\n") } else { out.push_str("</ul>\n") }
+            },
+            .Item => out.push_str("<li>"),
+            .EndItem => out.push_str("</li>\n"),
+            .Table(span) => {
+                newline(base, mut out)
+                let _ = write_table(d[span.start..span.end], opts, b.refs, mut s, mut out)
+            }
+        }
+    }
+}
+
+priv fn flush(mut r: Renderer, mut out: std.bytes.Bytes) {
+    write_blocks(r.blocks, 0, r.blocks.events.len(), r.options, mut r.scratch, mut out)
+    if !r.blocks.refs.notes.is_empty() {
+        write_notes(r.blocks, r.options, mut r.scratch, mut out)
+        r.blocks.refs.notes.clear()
+        r.blocks.refs.note_index.clear()
+    }
+    r.blocks.events.clear()
+    r.blocks.loose.clear()
+    r.blocks.text.clear()
+}
+
+priv fn may_reference(b: Blocks, gfm: bool) -> bool {
+    if !b.refs.notes.is_empty() { return true }
+    let d = b.text.view_of()
+    for event in b.events {
+        let span = match event {
+            .Paragraph(text, _, _) => text,
+            .Heading(text, _) => text,
+            .Table(text) => text,
+            _ => continue
+        }
+        let text = d[span.start..span.end]
+        let i = text.find_byte(0, text.len(), '[')
+        if i == text.len() { continue }
+        if event is .Table(_) || (gfm && text.find(i, text.len(), "[^") < text.len()) { return true }
+        // An explicit inline destination takes priority over any definition
+        // at EOF. Be conservative about all other possible labels.
+        while i < text.len() {
+            let close = text.find_byte(i, text.len(), ']')
+            if close == text.len() { break }
+            i = close + 1
+            if i == text.len() || text[i] != '(' || inline_target(text, i).is_none() {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn ingest(mut r: Renderer, d: [u8], final: bool, mut out: std.bytes.Bytes) {
+    r.scratch.ref_budget += d.len() * 8
+    let i = begin_chunk(mut r.input, d)
+    while i < d.len() {
+        i = next_line(mut r.input, d, i, final, r.options.gfm, mut r.blocks)
+        if i == NONE { break }
+        if !final && !r.deferred && r.blocks.frames.is_empty() && r.blocks.leaf.kind is .None {
+            r.deferred = may_reference(r.blocks, r.options.gfm)
+            if !r.deferred { flush(mut r, mut out) }
+        }
+    }
+}
+
+/// Append a UTF-8 chunk, retaining incomplete lines and open blocks.
+pub fn Renderer.feed(mut r: Renderer, chunk: str, mut out: std.bytes.Bytes) {
+    ingest(mut r, chunk, false, mut out)
+}
+
+/// Close all remaining blocks and reset for another independent document.
+pub fn Renderer.finish(mut r: Renderer, mut out: std.bytes.Bytes) {
+    finish_line(mut r.input, r.options.gfm, mut r.blocks)
+    close_to(mut r.blocks, 0, r.options.gfm)
+    flush(mut r, mut out)
+    if !r.blocks.refs.entries.is_empty() {
+        r.blocks.refs.index.clear()
+        r.blocks.refs.entries.clear()
+    }
+    r.input.started = false
+    r.scratch.ref_budget = REF_ALLOWANCE
+    r.blocks.blank_line = false
+    r.input.skip_lf = false
+    r.deferred = false
+}
+
+/// Whole-document fast path; reuses allocations from the previous call.
+pub fn Renderer.render(mut r: Renderer, source: str, mut out: std.bytes.Bytes) {
+    r.blocks.text.reserve(source.len())
+    ingest(mut r, source, true, mut out)
+    r.finish(mut out)
+}
+
+/// Append one document as an HTML fragment without clearing the caller's buffer.
+pub fn render_into(source: str, options: Options, mut out: std.bytes.Bytes) {
+    let renderer = Renderer.new(options)
+    renderer.render(source, mut out)
+}
+
+pub fn render(source: str, options: Options) -> str {
+    let out = std.bytes.Bytes.with_capacity(source.len())
+    render_into(source, options, mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}

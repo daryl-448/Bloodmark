@@ -1,0 +1,783 @@
+namespace bloodmark
+
+priv struct PatchChecker {
+    prefix: std.bytes.Bytes = std.bytes.Bytes.new()
+    cached_stable: std.bytes.Bytes = std.bytes.Bytes.new()
+    cached_blocks: Vec<str> = []
+    expected_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    combined_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    written_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    window: std.bytes.Bytes = std.bytes.Bytes.new()
+    patch: std.bytes.Bytes = std.bytes.Bytes.new()
+    cursor: WindowCursor = WindowCursor {}
+    committed: u64 = 0
+}
+
+priv fn live_html_str(live: LiveRenderer) -> str {
+    let out = std.bytes.Bytes.new()
+    live.write_html(mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn check_update(mut checker: PatchChecker, live: LiveRenderer, update: LiveUpdate,
+                     chunk: str, opts: Options) -> bool {
+    checker.prefix.push_str(chunk)
+    checker.expected_buf.clear()
+    let prefix_str = checker.prefix.to_str() ?? ""
+    render_into(prefix_str, opts, mut checker.expected_buf)
+    let expected = checker.expected_buf.view_of()
+
+    checker.patch.clear()
+    let w = checker.cursor.render(checker.prefix, opts, mut checker.patch) ?? return false
+    if w.next > checker.prefix.len() || w.committed > checker.patch.len() { return false }
+    if w.reset { checker.committed = 0 }
+    if checker.committed + w.carry > checker.window.len() { return false }
+    checker.window.truncate(checker.committed + w.carry)
+    checker.window.push_bytes(checker.patch)
+    checker.committed += w.committed
+    if !checker.window.view_of().eq(expected) { return false }
+
+    let stable = live.stable_html()
+    let tail = live.tail_html()
+
+    if update.stable_bytes != stable.len() { return false }
+    if update.tail_bytes != tail.len() { return false }
+    if update.kept_stable_blocks > update.stable_blocks { return false }
+    if update.kept_stable_bytes > update.stable_bytes { return false }
+    if update.kept_stable_bytes > checker.cached_stable.len() { return false }
+    if update.kept_stable_blocks > checker.cached_blocks.len() { return false }
+
+    // Kept stable bytes must be byte-identical to what the caller already had.
+    if !checker.cached_stable.view_range(0, update.kept_stable_bytes)
+        .eq(stable[..update.kept_stable_bytes]) {
+        return false
+    }
+
+    // Apply incremental delta only from kept_stable_bytes..stable_bytes.
+    checker.cached_stable.truncate(update.kept_stable_bytes)
+    checker.cached_stable.push_bytes(stable[update.kept_stable_bytes..])
+
+    // Verify per-block slices match stable_html() and kept blocks are unchanged.
+    for i in 0..update.kept_stable_blocks {
+        if !live.block_html(i).eq(checker.cached_blocks[i]) { return false }
+    }
+    checker.cached_blocks.truncate(update.kept_stable_blocks)
+    for i in update.kept_stable_blocks..update.stable_blocks {
+        let block = std.bytes.Bytes.new()
+        block.push_bytes(live.block_html(i))
+        checker.cached_blocks.push(std.bytes.Bytes.into_str_lossy(move block))
+    }
+    let joined = std.bytes.Bytes.new()
+    for b in checker.cached_blocks { joined.push_str(b) }
+    if !joined.view_of().eq(stable) { return false }
+
+    // Combine incremental stable buffer + tail and compare to standalone render(prefix).
+    if update.kept_tail_bytes > tail.len() { return false }
+    if update.kept_tail_bytes > 0 && update.kept_stable_bytes != stable.len() { return false }
+    if update.kept_stable_bytes + update.kept_tail_bytes > checker.combined_buf.len() { return false }
+    live.apply(update, mut checker.combined_buf)
+    if !checker.combined_buf.view_of().eq(expected) { return false }
+
+    checker.written_buf.clear()
+    checker.written_buf.push_str("mark:")
+    live.write_html(mut checker.written_buf)
+    if !checker.written_buf.view_range(5, checker.written_buf.len()).eq(expected) { return false }
+    true
+}
+
+test "flat window resumes only at closed blocks, not inside CRLF or a definition" {
+    let opts = Options { gfm: true }
+    let out = std.bytes.Bytes.new()
+    let first = "# hi\r"
+    let cursor = WindowCursor {}
+    let w1 = cursor.render(first, opts, mut out)?
+    assert w1.next == first.len() && w1.committed == out.len()
+    let middle = "# hi\r\n\u{feff}text [a]\n\n"
+    let w2 = cursor.render(middle, opts, mut out)?
+    assert !w2.reset && w2.next == middle.len()
+    assert out.view_of().eq(render(middle, opts))
+    out.clear()
+    let complete = "$middle[a]: /dest"
+    let w3 = cursor.render(complete, opts, mut out)?
+    assert w3.reset && w3.next == 0
+    assert out.view_of().eq(render(complete, opts))
+}
+
+test "sealed link definitions remain usable from a later flat checkpoint" {
+    let opts = Options { gfm: true }
+    let cursor = WindowCursor.new()
+    let html = std.bytes.Bytes.new()
+    let source = "# Top\n\n[ok]: /page\n  \"a title\"\r\n\r\nbefore\n\n"
+    let a = cursor.render(source, opts, mut html)?
+    assert a.next == source.len() && a.committed == html.len()
+    source.push("other text\n\n")
+    let b = cursor.render(source, opts, mut html)?
+    assert !b.reset && b.next == source.len()
+    source.push("See [ok] and [later]\n\n")
+    let c = cursor.render(source, opts, mut html)?
+    assert !c.reset && c.next == source.len()
+    assert html.view_of().eq(render(source, opts))
+    assert html.to_str()?.contains("href=\"/page\" title=\"a title\"")
+    source.push("[later]: /last")
+    html.clear()
+    let d = cursor.render(source, opts, mut html)?
+    assert d.reset && d.next == 0
+    assert html.view_of().eq(render(source, opts))
+    source.push(" broken\n\n[ok]")
+    html.clear()
+    let _ = cursor.render(source, opts, mut html)?
+    assert html.view_of().eq(render(source, opts))
+}
+
+test "window rejects malformed appends at absolute byte offsets without advancing" {
+    let opts = Options { gfm: true }
+    let cursor = WindowCursor.new()
+    let out = std.bytes.Bytes.new()
+    let start = "# title\n\n```txt\ncode"
+    let a = cursor.render(start, opts, mut out)?
+    let good = out.len()
+    let input = std.bytes.Bytes.new()
+    input.push_str(start)
+    input.push_str("\u{00e9}x")
+    let at_bad = input.len()
+    input.push_byte(255)
+    let rejected = false
+    let _ = cursor.render(input, opts, mut out) catch {
+        std.Malformed { at } => {
+            assert at == at_bad
+            rejected = true
+            Window { next: 0, committed: 0, reset: false }
+        }
+    }
+    assert rejected && out.len() == good
+    let more = "$start\u{00e9}x\n"
+    let patch = std.bytes.Bytes.new()
+    let b = cursor.render(more, opts, mut patch)?
+    out.truncate(a.committed + b.carry)
+    out.push_bytes(patch)
+    assert out.view_of().eq(render(more, opts))
+}
+
+test "literal extensions preserve whitespace and UTF-8 without swallowing syntax" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let pieces: Vec<str> = [
+        "Plain words", ", with punctuation.", "  ", "", "    ", "continuing!", " Why?",
+        " \u{00e9}", "\u{1f3b5}", " \u{4e2d}\u{6587}", "...\u{0}", "\n\n1", ". item",
+        "\n\nAnother w", "W", "w", ".example.com", "\n\nwww", ".x", ".org",
+        "\n\n[link]: /url 'incomplete text", "'", "\n\n[link]", "\n\nlast"
+    ]
+    for piece in pieces {
+        let u = live.feed(piece)
+        assert check_update(mut checker, live, u, piece, opts)
+        if piece == ", with punctuation." || piece == "\u{1f3b5}" { assert u.kept_tail_bytes > 0 }
+    }
+    let u = live.finish()
+    assert check_update(mut checker, live, u, "", opts)
+}
+
+test "long paragraphs keep balanced markup and recheck pending openers" {
+    let opts = Options { gfm: true }
+    let start = "Start here. "
+    for _ in 0..10 { start.push("An **item** with [text](url) and `x`. ") }
+    start.push("A _final_ word")
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let first = live.feed(start)
+    assert check_update(mut checker, live, first, start, opts)
+    let chunks: Vec<str> = [
+        " and **another** word", " ![img](url) and ", "*now open [xx](y) text", "*",
+        " `more **inside** test", "` foo", " [outer **plain** here", "](target)",
+        " <a title=\"inner [x](u) word", "\"> now", " <https://a.b> new", "  ", "end",
+        "\n---\n", "\nnext paragraph."
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if !chunk.starts_with("\n") {
+            assert u.kept_tail_bytes >= 256
+            assert checker.patch.len() < 200
+        }
+    }
+    let end = live.finish()
+    assert check_update(mut checker, live, end, "", opts)
+}
+
+test "a bare address can grow until a following space closes it" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let start = "Read "
+    for _ in 0..10 { start.push("https://example.com/ and www.site.net with ") }
+    start.push("someone@contact.org here")
+    let first = live.feed(start)
+    assert check_update(mut checker, live, first, start, opts)
+    let chunks: Vec<str> = [" today. Visit www.site", ".org", "/path.?", "a=3", " next", " word", "\n"]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == ".org" || chunk == " word" { assert u.kept_tail_bytes > 400 }
+    }
+}
+
+test "empty updates keep even a speculative tail and spaces wait for later text" {
+    let live = LiveRenderer.new(Options { gfm: true })
+    let checker = PatchChecker {}
+    let opts = Options { gfm: true }
+    let chunks: Vec<str> = [
+        "", "words   ", "", "   ", "more", "  \n", "next\t", "", "text\n\n",
+        "[x]\n\n[x]: /here", "", " bad", "", "\n\n", "~~~txt\n<&>", "", "\n~~~\n"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk.is_empty() {
+            assert u.keep_bytes() == u.stable_bytes + u.tail_bytes
+            assert !u.invalidated
+        }
+        if chunk == "more" { assert u.kept_tail_bytes > 0 }
+    }
+}
+
+test "a carried code block normalizes CR, NUL and split CRLF just once" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "~~~\r\nx", " & x\r", "", "\n", "y\u{0}\r\nz", "\r\r", "\n  ~", "~", "~", "x\n",
+        "a ~~~\r\n", "\t~~~\n", "   ~~~", "\r", "\n\nend", "\n\n~~~\nline", "\n  ~~", "~"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == " & x\r" || chunk == "y\u{0}\r\nz" { assert u.kept_tail_bytes > 0 }
+    }
+    let end = live.finish()
+    assert check_update(mut checker, live, end, "", opts)
+}
+
+test "code after a sealed link definition retains both the fence and the dictionary" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "# Notes\n\n", "[api]: /target\n\n", "Read [api].\n\n",
+        "~~~js\nconst left = list[key]", " ?? fallback", " && ok[0]\n",
+        "~~~\n\nAfter [api].", "\n\n[api]: /ignored\n\n", "Again [api]"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == " ?? fallback" {
+            assert checker.patch.view_of().eq(" ?? fallback\n</code></pre>\n")
+        }
+    }
+    assert checker.window.view_of().ends_with("<p>Again <a href=\"/target\">api</a></p>\n")
+}
+
+test "short runs inside a longer fence can keep the open code block" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "````md\nbody\n", "```js\n", "let x = ", "`", "value`;\n", "```\n",
+        "```` not a closer\n", "  ``", "`", "`", " not yet\n", "````", "\r\n# End"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == "```\n" || chunk == "```` not a closer\n" {
+            assert u.kept_tail_bytes > 0
+            assert checker.patch.len() < checker.window.len()
+        }
+    }
+}
+
+test "open fences reuse escaped HTML without consuming a provisional closing marker" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "```lang\nhello", " & <\u{00e9}>", "", "\n", "line two\n\n", "`", "`", "`",
+        "  not closed\n", "x\r", "\ny\u{0}", "\n```\n\n", "   ~~~\n  z", "\n~~~\n",
+        "> ~~~\n> nested", " code\n> ~~~\n", "~~~\n\n", "\nfoo", "\n~~~\n\n[x]: /target"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == " & <\u{00e9}>" {
+            assert u.kept_tail_bytes > 0
+            assert checker.patch.view_of().eq(" &amp; &lt;\u{00e9}&gt;\n</code></pre>\n")
+        }
+    }
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+}
+
+test "list and quote siblings survive growth but not a tightness or reference change" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "Keep.\n\n- one [x]\n- [x] second\n", "- third", "\n- four\n", "  - nested",
+        "\n  - more\n", "- five\n\n", "- loose", "\n\n[x]: /target", " no", "\n\n",
+        "> alpha\n>\n> beta\n", "> continued!", "\n> > inner\n", "> back\n>\n> last",
+        "\n\n[x]: /ok\n\n", "1) first\n2) next", "\n3) end\n\n"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == "- third" || chunk == "> continued!" { assert u.kept_tail_bytes > 8 }
+        if chunk == "- loose" { assert u.kept_tail_bytes == 0 }
+    }
+    let end = live.finish()
+    assert check_update(mut checker, live, end, "", opts)
+}
+
+test "a marked quote separator can reopen without replaying earlier children" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "> one\n> \n", "> **two**", "\nlazy", "\n>\n", "> > inner\n>\n", "> - item\n>\n",
+        "> last\n", ">", "\n", "next", "\n\n> [x]\r\n>\r\n> x", "\n\n[x]: /in"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == "> **two**" {
+            assert checker.patch.view_of().eq("<p><strong>two</strong></p>\n</blockquote>\n")
+        }
+    }
+}
+
+test "flat lists retain the original marker and recheck each completed sibling" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "51. one\n4. next\n", "2. partial", "\n   - inner\n", "5. [x] done\n", "\n",
+        "88. loose", "\n\n# head\n\n", "- one [x]\n- two\n- three\n", "- ",
+        "---\n", "# changed\n", "\n- [a]\n- next\n", "- [a]: /ok", " bad\n", "\n\n",
+        "1) item\r\n2) two\r", "\n3) end", "\n\n[x]: /x"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == "2. partial" {
+            assert checker.patch.view_of().starts_with("<li>next</li>\n")
+        }
+        if chunk == "88. loose" { assert checker.patch.view_of().starts_with("<ol start=\"51\">") }
+    }
+}
+
+test "table windows carry completed rows, including partial pipes, breaks, and realignments" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "a|b|c\n:-|:-:|-:\nalpha | b", "eta\nx", " | y", " | z", " | ignored",
+        "\n| a\\|b |", "c |", " [link] |\n", " ", "  d|", "\u{00e9}\nnext|row\nnew",
+        "\n#", " not a row\n\n", "p|q\r-|- \n 12|3\n4|5", "6|7", "\r", "\nmore",
+        "\n\n> a|b\n> -|-\n> 1|2", "|\n> 3|4\n\n", "a|b\n-|-\n1|2\n3|4",
+        "\n\n[link]: /ok", " bad", "\n"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == " | y" || chunk == " | z" || chunk == " | ignored" {
+            assert checker.patch.view_of().starts_with("<tr>\n")
+            assert !checker.patch.to_str()?.contains("alpha")
+        }
+    }
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+}
+
+test "table restart points follow mixed and split physical line endings" {
+    let opts = Options { gfm: true }
+    for eol in ["\n", "\r", "\r\n"] {
+        let header = "key|value$eol:-|-:$eol"
+        let live = LiveRenderer.new(opts)
+        let checker = PatchChecker {}
+        let chunks: Vec<str> = [
+            header, "one|value\u{0}x", "\r", "\n", "two|v", "alue\rthree|*old*", "\n",
+            "more|new", "\r\nlast|x\r", "\n", "\r# next\n\n", "[x]: /dest"
+        ]
+        for chunk in chunks {
+            let u = live.feed(chunk)
+            assert check_update(mut checker, live, u, chunk, opts)
+            if chunk == "more|new" || chunk == "two|v" {
+                assert checker.patch.len() < checker.window.len()
+                assert !checker.patch.view_of().starts_with("<table>")
+            }
+        }
+    }
+}
+
+test "wide live rows preserve alignment across the inline column boundary" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let line = "a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r"
+    let header = "$line\n-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|:-|:-:|-:\n"
+    let first = live.feed(header)
+    assert check_update(mut checker, live, first, header, opts)
+    let u = live.feed(line)
+    assert check_update(mut checker, live, u, line, opts)
+    let tail = "</tr>\n</tbody>\n</table>\n"
+    let cells = "<td align=\"left\">p</td>\n<td align=\"center\">q</td>\n<td align=\"right\">r</td>\n"
+    assert live.tail_html().ends_with("$cells$tail")
+    let other = "\n$line"
+    let v = live.feed(other)
+    assert check_update(mut checker, live, v, other, opts)
+    assert live.tail_html().ends_with("$cells$tail")
+}
+
+test "table padding can be exhausted and restored without retaining truncated rows" {
+    let opts = Options { gfm: true, trusted: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let header = ""
+    let rule = ""
+    for _ in 0..96 {
+        header.push("h|")
+        rule.push("-|")
+    }
+    let doc = "$header\n$rule\nx"
+    let u = live.feed(doc)
+    assert check_update(mut checker, live, u, doc, opts)
+    let saw_keep = false
+    let fell_back = false
+    for _ in 0..32 {
+        u = live.feed("\nx")
+        assert check_update(mut checker, live, u, "\nx", opts)
+        if u.kept_tail_bytes > 0 { saw_keep = true }
+        else if saw_keep { fell_back = true }
+    }
+    assert saw_keep && fell_back
+    let large = ""
+    for _ in 0..4000 { large.push("a") }
+    u = live.feed(large)
+    assert check_update(mut checker, live, u, large, opts)
+    u = live.feed("\n| end |\n\n")
+    assert check_update(mut checker, live, u, "\n| end |\n\n", opts)
+}
+
+test "live renderer preserves completed blocks and updates mutable tail" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+
+    let u1 = live.feed("# Title\n\nFirst ")
+    assert check_update(mut checker, live, u1, "# Title\n\nFirst ", opts)
+    assert u1.stable_blocks == 1
+    assert !u1.invalidated
+    assert live.stable_html().eq("<h1>Title</h1>\n")
+    assert live.tail_html().eq("<p>First</p>\n")
+
+    let u2 = live.feed("**bold** para")
+    assert check_update(mut checker, live, u2, "**bold** para", opts)
+    assert u2.stable_blocks == 1
+    assert u2.kept_stable_blocks == 1
+    assert !u2.invalidated
+    assert live.tail_html().eq("<p>First <strong>bold</strong> para</p>\n")
+
+    let u3 = live.feed("\n\n```rust\nlet x = 1;")
+    assert check_update(mut checker, live, u3, "\n\n```rust\nlet x = 1;", opts)
+    assert u3.stable_blocks == 2
+    assert u3.kept_stable_blocks == 1
+    assert !u3.invalidated
+    assert live.block_html(0).eq("<h1>Title</h1>\n")
+    assert live.block_html(1).eq("<p>First <strong>bold</strong> para</p>\n")
+
+    let u4 = live.feed("\n```\n\nDone.")
+    assert check_update(mut checker, live, u4, "\n```\n\nDone.", opts)
+    assert u4.stable_blocks == 3
+    assert u4.kept_stable_blocks == 2
+    assert !u4.invalidated
+
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+    assert uf.stable_blocks == 4
+    assert uf.tail_bytes == 0
+    assert !uf.invalidated
+}
+
+test "live renderer keeps [!TIP] stable unless a definition arrives, then invalidates" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+
+    let u1 = live.feed("# Heading\n\n> [!TIP]\n> Helpful note.\n\n")
+    assert check_update(mut checker, live, u1, "# Heading\n\n> [!TIP]\n> Helpful note.\n\n", opts)
+    assert u1.stable_blocks == 2
+    assert !u1.invalidated
+
+    // Subsequent blocks commit without invalidating [!TIP].
+    let u2 = live.feed("Middle body.\n\n")
+    assert check_update(mut checker, live, u2, "Middle body.\n\n", opts)
+    assert u2.stable_blocks == 3
+    assert u2.kept_stable_blocks == 2
+    assert !u2.invalidated
+
+    // Speculative definition resolves [!TIP] and invalidates only from block 1 (keeping block 0).
+    let u3 = live.feed("[!tip]: https://example.com/tip")
+    assert check_update(mut checker, live, u3, "[!tip]: https://example.com/tip", opts)
+    assert u3.invalidated
+    assert u3.kept_stable_blocks == 1
+    assert u3.stable_blocks == 1
+    assert live_html_str(live).contains("<a href=\"https://example.com/tip\">!TIP</a>")
+
+    // Extending the line so it is no longer a valid definition reverts [!TIP] to literal text.
+    let u4 = live.feed(" not-a-title")
+    assert check_update(mut checker, live, u4, " not-a-title", opts)
+    assert !u4.invalidated
+    assert u4.kept_stable_blocks == 1
+    assert u4.stable_blocks == 3
+    assert !live_html_str(live).contains(">!TIP</a>")
+
+    // A later committed definition permanently resolves [!TIP] while keeping block 0 stable.
+    let u5 = live.feed("\n\n[!TIP]: https://example.com/final \"Tip\"\n\nAfter")
+    assert check_update(mut checker, live, u5, "\n\n[!TIP]: https://example.com/final \"Tip\"\n\nAfter", opts)
+    assert u5.invalidated
+    assert u5.kept_stable_blocks == 1
+    assert live_html_str(live).contains("<a href=\"https://example.com/final\" title=\"Tip\">!TIP</a>")
+
+    // Further updates stay stable without re-invalidating.
+    let u6 = live.feed(" more.")
+    assert check_update(mut checker, live, u6, " more.", opts)
+    assert !u6.invalidated
+    assert u6.kept_stable_blocks == u5.stable_blocks
+
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+    assert uf.tail_bytes == 0
+}
+
+test "selective invalidation preserves unrelated earlier [!TIP] blocks" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+
+    let u1 = live.feed("> [!TIP]\n\nPlain.\n\nSee [foo].\n\n")
+    assert check_update(mut checker, live, u1, "> [!TIP]\n\nPlain.\n\nSee [foo].\n\n", opts)
+    assert u1.stable_blocks == 3
+
+    // Defining [foo] invalidates block 2 only; blocks 0 ([!TIP]) and 1 (Plain.) remain kept.
+    let u2 = live.feed("[foo]: /target\n\n")
+    assert check_update(mut checker, live, u2, "[foo]: /target\n\n", opts)
+    assert u2.invalidated
+    assert u2.kept_stable_blocks == 2
+    assert u2.stable_blocks == 3
+    assert live_html_str(live).contains("<a href=\"/target\">foo</a>")
+}
+
+test "first unresolved use wins across repeated watches and provisional rollback" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let chunks: Vec<str> = [
+        "Untouched.\n\n", "First [a] [^p].\n\n", "Middle [b] [^q].\n\n",
+        "Again [a] [b] [^p] [^q].\n\n", "[b]: /b", " wrong", "\n\n[b]: /b2\n\n",
+        "[a]: /a", "\n\n", "[^q]: body", "\n\n[^p]: see [^q]\n\n", "end"
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        if chunk == "[b]: /b" { assert u.invalidated && u.kept_stable_blocks == 2 }
+        if chunk == "[a]: /a" { assert u.invalidated && u.kept_stable_blocks == 1 }
+    }
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+    let fresh = live.feed("new [a] [^p]")
+    assert fresh.kept_stable_blocks == 0
+    assert live_html_str(live) == "<p>new [a] [^p]</p>\n"
+}
+
+test "live footnotes handle forward definitions, renumbering, cycles and open bodies" {
+    let opts = Options { gfm: true }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+
+    let chunks: Vec<str> = [
+        "Lead.\n\n",
+        "First [^a] and second [^b].\n\n",
+        "[^b]: B body",
+        " more\n",
+        "    second line\n\n",
+        "[^a]: A refs [^b]",
+        "\n\n[^a]: duplicate ignored\n",
+        "Trailing [^b]."
+    ]
+    for chunk in chunks {
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+    }
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+    assert uf.tail_bytes == 0
+    let html = live_html_str(live)
+    assert html.contains("id=\"fn-a\"")
+    assert html.contains("id=\"fn-b\"")
+    assert !html.contains("duplicate ignored")
+}
+
+test "speculative rollback on list looseness, setext rules, tables and open-container defs" {
+    let cases: Vec<str> = [
+        "- item 1\n\n---\n",
+        "[a]: /1\n---\n\n[a]",
+        "intro\nh1 | h2\n-- | --\n1 | 2\n\nnext",
+        "[x]\n\n> [x]: /in-quote\n>\n> still open\n\nafter",
+        "[outer [inner]](/url)\n\n[inner]: /in\n"
+    ]
+    for doc in cases {
+        for gfm in [false, true] {
+            let opts = Options { gfm }
+            let live = LiveRenderer.new(opts)
+            let checker = PatchChecker {}
+            let start: u64 = 0
+            for i in 1..=doc.len() {
+                if doc.is_char_boundary(i) {
+                    let chunk = doc[start..i]
+                    let u = live.feed(chunk)
+                    assert check_update(mut checker, live, u, chunk, opts)
+                    start = i
+                }
+            }
+            let uf = live.finish()
+            assert check_update(mut checker, live, uf, "", opts)
+            assert uf.tail_bytes == 0
+        }
+    }
+}
+
+test "live renderer matches safety policy, CRLF/BOM/NUL splits, finish idempotence and reset" {
+    let raw_doc = "\u{feff}Title\r===\r\n\r> \t\tfoo\u{0}\r\n<ScRiPt>1</ScRiPt>\n\n[x](javascript:do) [r]\n\n[r]: VbScript:do"
+    for gfm in [false, true] {
+        for trusted in [false, true] {
+            let opts = Options { gfm, trusted }
+            let live = LiveRenderer.new(opts)
+            let checker = PatchChecker {}
+            let start: u64 = 0
+            for i in 1..=raw_doc.len() {
+                if raw_doc.is_char_boundary(i) {
+                    let u_empty = live.feed("")
+                    assert check_update(mut checker, live, u_empty, "", opts)
+                    let chunk = raw_doc[start..i]
+                    let u = live.feed(chunk)
+                    assert check_update(mut checker, live, u, chunk, opts)
+                    start = i
+                }
+            }
+            let uf1 = live.finish()
+            assert check_update(mut checker, live, uf1, "", opts)
+            let uf2 = live.finish()
+            assert check_update(mut checker, live, uf2, "", opts)
+            assert !uf2.invalidated
+
+            // Reset must not leak definitions, watchers, BOM/CRLF state, or footnotes.
+            live.reset()
+            let checker2 = PatchChecker {}
+            let u = live.feed("\u{feff}[r] [^a]")
+            assert check_update(mut checker2, live, u, "\u{feff}[r] [^a]", opts)
+            let uf3 = live.finish()
+            assert check_update(mut checker2, live, uf3, "", opts)
+        }
+    }
+}
+
+test "live renderer respects reference expansion budget growth across chunks" {
+    let opts = Options {}
+    let url = std.bytes.Bytes.new()
+    url.push_str("https://example.com/")
+    for _ in 0..8000 { url.push_byte('a') }
+    let def_line = std.bytes.Bytes.new()
+    def_line.push_str("[b]: ")
+    def_line.push_bytes(url.view_of())
+    def_line.push_str("\n\n")
+    let def_str = std.bytes.Bytes.into_str_lossy(move def_line)
+
+    // Repeat [b] enough times to exceed 1 MiB + 8 * len(prefix), then add trailing text.
+    let uses = std.bytes.Bytes.new()
+    for _ in 0..160 { uses.push_str("[b] ") }
+    uses.push_str("\n\n")
+    let uses_str = std.bytes.Bytes.into_str_lossy(move uses)
+
+    let pad = std.bytes.Bytes.new()
+    for _ in 0..4000 { pad.push_byte('z') }
+    let pad_str = std.bytes.Bytes.into_str_lossy(move pad)
+
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+    let u1 = live.feed(def_str)
+    assert check_update(mut checker, live, u1, def_str, opts)
+    let u2 = live.feed(uses_str)
+    assert check_update(mut checker, live, u2, uses_str, opts)
+    // Adding more bytes increases the ref budget and must re-render budget-blocked blocks.
+    let u3 = live.feed(pad_str)
+    assert check_update(mut checker, live, u3, pad_str, opts)
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+}
+
+test "batch renderer accepts growing inputs and independent documents" {
+    let opts = Options { gfm: true }
+    let doc = "# Heading\n\n> [!TIP]\n> text\n\nParagraph with [ref].\n\n[!tip]: /tip\n[ref]: /r\n"
+    let r = Renderer.new(opts)
+    let out = std.bytes.Bytes.new()
+    let pos: u64 = 0
+    while pos < doc.len() {
+        let next = std.num.min(pos + 7, doc.len())
+        while next < doc.len() && !doc.is_char_boundary(next) { next += 1 }
+        out.clear()
+        r.render(doc[..next], mut out)
+        assert out.to_str()? == render(doc[..next], opts)
+        pos = next
+    }
+    // Switching to an independent document must reset live state cleanly.
+    out.clear()
+    r.render("[!TIP] [ref]", mut out)
+    assert out.to_str()? == "<p>[!TIP] [ref]</p>\n"
+    // Mixing with append-only feed/finish must stay clean.
+    out.clear()
+    r.feed("a", mut out)
+    r.finish(mut out)
+    assert out.to_str()? == "<p>a</p>\n"
+}
+
+test "live renderer random chunking equals standalone render at every visible prefix" (seed: u64, mut random: std.Tape) {
+    let pieces: Vec<str> = [
+        "\n", "\r", "\u{0}", "\t", ">", " ", "#", "*", "_", "[]",
+        "x", "```", "\u{1f3b5}", "\u{00df}", "\u{1e9e}", "\\", "&", "!", "<", "~~~",
+        "a|b", "- ", "1. ", "---", "===", "[x](y)", "[!TIP]", "[!tip]: /tip\n",
+        "[ref]", "[ref][]", "[a][ref]", "[ref]: /url \"t\"\n", "[ref]: /url bad\n",
+        "[^a]", "[^a]: abc [^b]\n", "[^b]: def\n", "\n:-|-:\n", "www.test.net",
+        "\u{feff}", "<script>"
+    ]
+    let doc = ""
+    let count = random.pick(36)
+    for _ in 0..count { doc.push(pieces[random.pick(pieces.len())]) }
+    let opts = Options { gfm: random.pick(2) == 1, trusted: random.pick(2) == 1 }
+    let live = LiveRenderer.new(opts)
+    let checker = PatchChecker {}
+
+    let pos: u64 = 0
+    while pos < doc.len() {
+        let step = 1 + random.pick(8)
+        let next = pos
+        for _ in 0..step {
+            if next >= doc.len() { break }
+            next += 1
+            while next < doc.len() && !doc.is_char_boundary(next) { next += 1 }
+        }
+        let chunk = doc[pos..next]
+        let u = live.feed(chunk)
+        assert check_update(mut checker, live, u, chunk, opts)
+        pos = next
+    }
+    let uf = live.finish()
+    assert check_update(mut checker, live, uf, "", opts)
+    assert uf.tail_bytes == 0
+}

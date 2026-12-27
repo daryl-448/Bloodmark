@@ -1,0 +1,19 @@
+namespace bloodmark
+
+test "named references, two-scalar values, escapes and invalid code points" {
+    let out = std.bytes.Bytes.new()
+    decode("&amp; &ngE; &copy; &#0; &#xD800; \\&amp; &a;", mut out)
+    assert out.to_str()? == "& \u{2267}\u{338} \u{a9} \u{fffd} \u{fffd} &amp; &a;"
+}
+
+test "escape HTML text and URI attributes independently" {
+    let out = std.bytes.Bytes.new()
+    escape("\"<b>&foo", mut out)
+    assert out.to_str()? == "&quot;&lt;b&gt;&amp;foo"
+    out.clear()
+    uri("/f\u{f6}o bar?x=1&b=%a0\"", mut out)
+    assert out.to_str()? == "/f%C3%B6o%20bar?x=1&amp;b=%a0%22"
+    assert !allowed("java\tscript:alert(1)")
+    assert allowed("HTTPS://example.net")
+    assert allowed("/post#id:1")
+}

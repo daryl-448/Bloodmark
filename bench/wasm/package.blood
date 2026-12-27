@@ -1,0 +1,5 @@
+Package {
+    name: "bloodmark.webbench"
+    deps: [Dep { name: "bloodmark" }]
+    ffi: Ffi { symbols: ["render"] }
+}

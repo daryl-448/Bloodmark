@@ -1,0 +1,63 @@
+namespace bloodmark
+
+// Shared input normalization for batch, append-only, live and flat-window
+// rendering. A chunk may end halfway through a line or between CR and LF.
+priv struct LineInput {
+    tail: std.bytes.Bytes = std.bytes.Bytes.new()
+    skip_lf: bool = false
+    started: bool = false
+}
+
+@inline
+priv fn begin_chunk(mut input: LineInput, d: [u8]) -> u64 {
+    if d.is_empty() { return 0 }
+    let i: u64 = 0
+    if !input.started && begins(d, "\u{feff}") { i = 3 }
+    if input.skip_lf && d[0] == '\n' { i = 1 }
+    input.started = true
+    input.skip_lf = false
+    i
+}
+
+// Return the next physical line start, or NONE. Parse an unterminated
+// last line directly for a final view, or retain it for the next chunk.
+@inline
+priv fn next_line(mut input: LineInput, d: [u8], at: u64, final: bool, gfm: bool,
+                  mut b: Blocks) -> u64 {
+    let i = at
+    while i < d.len() {
+        let end = d.find_byte3(i, d.len(), '\n', '\r', 0)
+        if end < d.len() && d[end] == 0 {
+            input.tail.push_bytes(d[i..end])
+            input.tail.push_str("\u{fffd}")
+            i = end + 1
+            continue
+        }
+        if end == d.len() && !final {
+            input.tail.push_bytes(d[i..])
+            return NONE
+        }
+        if input.tail.is_empty() {
+            parse_line(d[i..end], gfm, mut b)
+        } else {
+            input.tail.push_bytes(d[i..end])
+            parse_line(input.tail, gfm, mut b)
+            input.tail.clear()
+        }
+        if end == d.len() { return NONE }
+        i = end + 1
+        if d[end] == '\r' {
+            if i == d.len() { input.skip_lf = true }
+            else if d[i] == '\n' { i += 1 }
+        }
+        return i
+    }
+    NONE
+}
+
+priv fn finish_line(mut input: LineInput, gfm: bool, mut b: Blocks) {
+    if !input.tail.is_empty() {
+        parse_line(input.tail, gfm, mut b)
+        input.tail.clear()
+    }
+}

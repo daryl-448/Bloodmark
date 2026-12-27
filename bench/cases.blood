@@ -1,0 +1,66 @@
+namespace bloodmark.timing.cases
+
+// Test-only batch adapter. Reuse one renderer across independent inputs to
+// detect leaked reference definitions and chunk-dependent output.
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let trusted = args.len() < 3 || args[2] != "safe"
+        let opts = bloodmark.Options { gfm: args[0] == "gfm", trusted }
+        let full = args.len() > 1 && args[1] == "splits"
+        let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        let docs = std.json.decode<Vec<str>>(input)?
+        let r = bloodmark.Renderer.new(opts)
+        let output: Vec<str> = []
+        let out = std.bytes.Bytes.new()
+        for doc in docs {
+            out.clear()
+            r.render(doc, mut out)
+            let expected = out.to_str()?
+            if full {
+                let live = bloodmark.LiveRenderer.new(opts)
+                let shown = std.bytes.Bytes.new()
+                let flat = std.bytes.Bytes.new()
+                let patch = std.bytes.Bytes.new()
+                let previous: u64 = 0
+                let keep: u64 = 0
+                let cursor = bloodmark.WindowCursor.new()
+                for i in 0..=doc.len() {
+                    if !doc.is_char_boundary(i) { continue }
+                    let update = live.feed(doc[previous..i])
+                    live.apply(update, mut shown)
+                    patch.clear()
+                    let w = cursor.render(doc[..i], opts, mut patch)?
+                    if w.reset { keep = 0 }
+                    flat.truncate(keep + w.carry)
+                    flat.push_bytes(patch)
+                    keep += w.committed
+                    previous = i
+
+                    out.clear()
+                    r.render(doc[..i], mut out)
+                    if !out.view_of().eq(shown) || !out.view_of().eq(flat) {
+                        let n = output.len() + 1
+                        let engine = if !out.view_of().eq(shown) { "LiveRenderer" } else { "WindowCursor" }
+                        std.sys.Stdio.eprintln("$engine mismatch on input $n, byte $i")
+                        return 1
+                    }
+                    out.clear()
+                    r.feed(doc[..i], mut out)
+                    r.feed(doc[i..], mut out)
+                    r.finish(mut out)
+                    if !out.view_of().eq(expected) {
+                        let n = output.len() + 1
+                        std.sys.Stdio.eprintln("Streaming mismatch on input $n, byte $i")
+                        return 1
+                    }
+                }
+                let _ = live.finish()
+                if !live.stable_html().eq(expected) { return 1 }
+            }
+            output.push(move expected)
+        }
+        std.sys.Stdio.write_out(std.json.encode(output))?
+        0
+    }
+}

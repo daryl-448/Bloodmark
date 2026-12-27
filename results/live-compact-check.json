@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "date": "2026-12-26T22:53:54.980Z",
+    "browser": "159.0.8154.6",
+    "live": "a213c1aab8622da5416cee6c987cb5c9938faebf1fe8ad700e1800022cfb5f91",
+    "batch": "6f3743e845f5086b7d659bcdfc8fd1732e267dc97c18839452c11c9930aff216",
+    "adapter": "722519afc00d337854fc9bc85963aaca72a54793cec34b01fa320b826928c4e8",
+    "spec": true,
+    "all": true,
+    "full": true,
+    "edges": true,
+    "firstSeed": 47874,
+    "count": 500
+  },
+  "result": {
+    "draws": 118207,
+    "checks": 118355,
+    "changes": 5033
+  },
+  "log": [
+    "500 seeded documents from 47874",
+    "1024 mixed edits and appends",
+    "14 long roots, 5920 DOM checks",
+    "1605 spec inputs, 46963 DOM checks",
+    "chat-5k token 1148 updates, 1149 DOM checks",
+    "chat-5k frame 258 updates, 259 DOM checks",
+    "answer-20k token 4412 updates, 4413 DOM checks",
+    "answer-20k frame 1001 updates, 1002 DOM checks",
+    "answer-20k line 343 updates, 344 DOM checks",
+    "forms-20k frame 1030 updates, 1031 DOM checks",
+    "math-20k frame 1007 updates, 1008 DOM checks",
+    "code-50k token 10763 updates, 10764 DOM checks",
+    "code-50k frame 2442 updates, 2443 DOM checks",
+    "table-20k frame 892 updates, 893 DOM checks",
+    "long-100k frame 5033 updates, 5034 DOM checks",
+    "crlf-20k frame 1021 updates, 1022 DOM checks",
+    "footnotes-20k frame 1052 updates, 1053 DOM checks",
+    "thread-30 frame 515 updates, 576 DOM checks",
+    "answer-10k frame 509 updates, 510 DOM checks",
+    "answer-40k frame 2007 updates, 2008 DOM checks",
+    "react-10k frame 508 updates, 509 DOM checks",
+    "react-40k frame 2011 updates, 2012 DOM checks",
+    "118207 single renders, 118355 DOM checks, 0 mismatches"
+  ]
+}

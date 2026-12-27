@@ -1,0 +1,237 @@
+namespace bloodmark
+
+@derive(Copy, Eq)
+priv enum AutoKind {
+    Url
+    Email
+    Web
+}
+
+@derive(Copy)
+priv struct Autolink {
+    kind: AutoKind
+    start: u64
+    end: u64
+}
+
+priv fn local_char(c: u8, strict: bool) -> bool {
+    if std.text.is_ascii_alnum(c) { return true }
+    match c {
+        '.' | '+' | '-' | '_' => true,
+        '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '/' | '=' | '?' | '^' | '`' | '{'
+        | '|' | '}' | '~' => strict,
+        _ => false
+    }
+}
+
+priv fn email_end(d: [u8], from: u64, strict: bool) -> u64 {
+    let i = from
+    let labels: u64 = 0
+    while i < d.len() && std.text.is_ascii_alnum(d[i]) {
+        let start = i
+        while i < d.len() && (std.text.is_ascii_alnum(d[i]) || d[i] == '-' || (!strict && d[i] == '_')) {
+            i += 1
+        }
+        if (strict && i - start > 63) || d[i - 1] == '-' || d[i - 1] == '_' { return 0 }
+        labels += 1
+        if i + 1 >= d.len() || d[i] != '.' || !std.text.is_ascii_alnum(d[i + 1]) { break }
+        i += 1
+    }
+    if labels == 0 || (!strict && labels < 2) { return 0 }
+    i
+}
+
+priv fn angle_link(d: [u8], at: u64) -> Option<Autolink> {
+    let start = at + 1
+    if start >= d.len() { return .None }
+    let i = start
+    if std.text.is_ascii_alpha(d[i]) {
+        while i < d.len() && i - start <= 32 && (std.text.is_ascii_alnum(d[i])
+            || d[i] == '.' || d[i] == '+' || d[i] == '-') {
+            i += 1
+        }
+        if i < d.len() && d[i] == ':' && i - start >= 2 && i - start <= 32 {
+            i += 1
+            while i < d.len() && d[i] > 32 && d[i] != 127 && d[i] != '<' {
+                if d[i] == '>' { return .Some(Autolink { kind: .Url, start, end: i }) }
+                i += 1
+            }
+            return .None
+        }
+    }
+    i = start
+    while i < d.len() && local_char(d[i], true) { i += 1 }
+    if i == start || i >= d.len() || d[i] != '@' { return .None }
+    let end = email_end(d, i + 1, true)
+    if end == 0 || end >= d.len() || d[end] != '>' { return .None }
+    .Some(Autolink { kind: .Email, start, end })
+}
+
+priv fn has_scheme_before(d: [u8], at: u64, lower: u64, scheme: str) -> bool {
+    if at - lower < scheme.len() { return false }
+    let i = at - scheme.len()
+    if i > lower && (std.text.is_ascii_alpha(d[i - 1]) || d[i - 1] == '<') { return false }
+    ascii_eq(d[i..at], scheme)
+}
+
+priv fn bare_email(d: [u8], at: u64, lower: u64) -> Option<Autolink> {
+    let start = at
+    while start > lower && local_char(d[start - 1], false) { start -= 1 }
+    if start == at { return .None }
+    let end = email_end(d, at + 1, false)
+    if end == 0 || (end < d.len() && d[end] == '@') { return .None }
+    let kind = AutoKind.Email
+    if has_scheme_before(d, start, lower, "mailto:") {
+        start -= 7
+        kind = .Url
+    } else if has_scheme_before(d, start, lower, "xmpp:") {
+        start -= 5
+        kind = .Url
+        if end < d.len() && d[end] == '/' {
+            end += 1
+            while end < d.len() && (std.text.is_ascii_alnum(d[end]) || d[end] == '-') { end += 1 }
+        }
+    }
+    .Some(Autolink { kind, start, end })
+}
+
+// Keep punctuation from an adjacent CJK sentence out of a Latin URL,
+// but do not cut a non-ASCII URL in the middle of its path.
+priv fn url_boundary(c: u32) -> bool {
+    (c >= 0x2014 && c <= 0x2026) || (c >= 0x3000 && c <= 0x303F)
+        || (c >= 0xFF01 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6)
+}
+
+priv fn bare_url(d: [u8], at: u64, lower: u64, mut retry_dot: u64) -> Option<Autolink> {
+    let kind = AutoKind.Url
+    let start = at
+    let host = at + 1
+    if d[at] == '.' {
+        if at < retry_dot || at - lower < 3 || !ascii_eq(d[at - 3..at], "www") { return .None }
+        start -= 3
+        kind = .Web
+        if start > lower {
+            let prev = d[start - 1]
+            if !white(prev) && prev != '(' && prev != '*' && prev != '_' && prev != '~' {
+                return .None
+            }
+        }
+    } else {
+        if !begins(d[host..], "//") { return .None }
+        if has_scheme_before(d, at, lower, "https") { start -= 5 }
+        else if has_scheme_before(d, at, lower, "http") { start -= 4 }
+        else if has_scheme_before(d, at, lower, "ftp") { start -= 3 }
+        else { return .None }
+        host += 2
+    }
+    if host >= d.len() { return .None }
+    let i = host
+    let prev_under = false
+    let under = false
+    let ascii = true
+    let last_dot = at
+    let boundary = d.len()
+    while i < d.len() {
+        let c = d[i]
+        if c == '_' { under = true }
+        else if c == '.' { prev_under = under; under = false; last_dot = i }
+        else if c >= 128 {
+            let cp = d.decode_utf8_at(i) ?? break
+            if std.text.is_whitespace(cp.c) { break }
+            if url_boundary(cp.c) {
+                if ascii { break }
+                boundary = std.num.min(boundary, i)
+            }
+            ascii = false
+            i += cp.len
+            continue
+        } else if !std.text.is_ascii_alnum(c) && c != '-' { break }
+        i += 1
+    }
+    if prev_under || under {
+        // Interior "www." starts would fail on the same last two labels.
+        // The final dot can begin a shorter, valid host (foo_www.org).
+        retry_dot = std.num.min(last_dot, boundary)
+        return .None
+    }
+    if i == host { return .None }
+    let left: u64 = 0
+    let right: u64 = 0
+    while i < d.len() && !white(d[i]) && d[i] != '<' {
+        if d[i] >= 128 {
+            let cp = d.decode_utf8_at(i) ?? break
+            if std.text.is_whitespace(cp.c) || (ascii && url_boundary(cp.c)) { break }
+            ascii = false
+            i += cp.len
+            continue
+        }
+        if d[i] == '(' { left += 1 }
+        if d[i] == ')' { right += 1 }
+        i += 1
+    }
+    while i > host {
+        match d[i - 1] {
+            '?' | '!' | '.' | ',' | ':' | '*' | '_' | '~' | '\'' | '"' => i -= 1,
+            ';' => {
+                let j = i - 1
+                while j > host && std.text.is_ascii_alnum(d[j - 1]) { j -= 1 }
+                i = if j > host && d[j - 1] == '&' { j - 1 } else { i - 1 }
+            },
+            ')' if right > left => { right -= 1; i -= 1 },
+            _ => break
+        }
+    }
+    if i == host { return .None }
+    .Some(Autolink { kind, start, end: i })
+}
+
+// Return the raw end of the last recognized link, or zero. A streaming
+// paragraph can retain it after a following space makes the URL final.
+priv fn bare_text(d: [u8], clean: bool, opts: Options, mut out: std.bytes.Bytes) -> u64 {
+    let i: u64 = 0
+    let start: u64 = 0
+    let retry_dot: u64 = 0
+    while i + 1 < d.len() {
+        let at = d.find_byte3(i, d.len(), '@', '.', ':')
+        if at == d.len() { break }
+        let link = if d[at] == '@' { bare_email(d, at, start) }
+                   else { bare_url(d, at, start, mut retry_dot) }
+        if link is .Some(a) {
+            escape(d[start..a.start], mut out)
+            write_auto(d[a.start..a.end], a.kind, false, opts, mut out)
+            start = a.end
+            i = a.end
+        } else {
+            i = at + 1
+        }
+    }
+    if start < d.len() {
+        if clean { out.push_bytes(d[start..]) }
+        else { escape(d[start..], mut out) }
+    }
+    start
+}
+
+priv fn write_gap(d: [u8], bare: bool, needs_decode: bool, opts: Options,
+                  mut buf: std.bytes.Bytes, mut out: std.bytes.Bytes) -> u64 {
+    if !bare || (!needs_decode && d.len() < 5) { out.push_bytes(d); return 0 }
+    if !needs_decode { return bare_text(d, true, opts, mut out) }
+    buf.clear()
+    decode(d, mut buf)
+    let _ = bare_text(buf, false, opts, mut out)
+    0
+}
+
+priv fn write_auto(d: [u8], kind: AutoKind, plain: bool, opts: Options, mut out: std.bytes.Bytes) {
+    if plain || (kind == .Url && !opts.trusted && !allowed(d)) {
+        escape(d, mut out)
+        return
+    }
+    out.push_str("<a href=\"")
+    if kind == .Email { out.push_str("mailto:") }
+    if kind == .Web { out.push_str("http://") }
+    uri(d, mut out)
+    out.push_str("\">")
+    escape(d, mut out)
+    out.push_str("</a>")
+}

@@ -1,0 +1,363 @@
+namespace bloodmark
+
+@derive(Copy)
+priv enum Inline {
+    Literal
+    Char(u8)
+    EntityRef(Entity)
+    Code(u64)
+    Html
+    Auto(AutoKind)
+    Line(bool)
+    Mark(u64)
+    Link(u64)
+    End(u64)
+    Note(u64)
+}
+
+@derive(Copy)
+priv struct Token {
+    start: u64
+    end: u64
+    kind: Inline
+}
+
+@derive(Copy)
+priv struct Link {
+    target: Target
+    image: bool
+    outer: u64 = 0
+    emitted: bool = false
+}
+
+priv const REF_ALLOWANCE: u64 = 1024 * 1024
+
+// Literal ranges between tokens stay in the input. The vectors are scratch
+// space shared by every paragraph and table cell in a document.
+priv struct Inlines {
+    tokens: Vec<Token> = []
+    marks: Vec<Delimiter> = []
+    pairs: Vec<Pair> = []
+    links: Vec<Link> = []
+    stack: Vec<u64> = []
+    last_ticks: Map<u64, u64> = []
+    decoded: std.bytes.Bytes = std.bytes.Bytes.new()
+    notes: NoteUses = NoteUses {}
+    ref_budget: u64 = REF_ALLOWANCE
+    track_deps: bool = false
+    budget_blocked: bool = false
+    missed_refs: Vec<str> = []
+    missed_notes: Vec<str> = []
+    used_notes: Vec<u64> = []
+    // NONE disables checkpoints. A live paragraph may ask for the last
+    // closed inline boundary by setting this to zero before rendering.
+    paragraph_split: u64 = NONE
+}
+
+priv const INLINE_HI: [u8; 16] = [1,2,4,8,16,32,64,128,0,0,0,0,0,0,0,0]
+// LF, &, <, >, ", backslash, backtick, *, _, [, ], !, and ~ in GFM.
+priv const INLINE_LO: [u8; 16] = [64,4,4,0,0,0,4,0,0,0,5,32,40,32,8,32]
+priv const GFM_LO: [u8; 16] = [64,4,4,0,0,0,4,0,0,0,5,32,40,32,136,32]
+
+priv fn special_at(d: [u8], at: u64, gfm: bool) -> u64 {
+    if gfm {
+        d.find_stop_nibble(at, d.len(), GFM_LO, INLINE_HI)
+    } else {
+        d.find_stop_nibble(at, d.len(), INLINE_LO, INLINE_HI)
+    }
+}
+
+// Build a last-occurrence index only after a failed search. A document
+// full of unequal backtick runs then costs two scans, not one per run.
+priv fn code_end(d: [u8], after: u64, length: u64, mut last: Map<u64, u64>) -> u64 {
+    if !last.is_empty() && (last.lookup(length) ?? 0) < after { return 0 }
+    let i = after
+    while i < d.len() {
+        let start = d.find_byte(i, d.len(), '`')
+        if start == d.len() { break }
+        i = run_end(d, start, '`')
+        if i - start == length { return i }
+    }
+    if last.is_empty() {
+        last.insert(length, 0)
+        i = after
+        while i < d.len() {
+            let start = d.find_byte(i, d.len(), '`')
+            if start == d.len() { break }
+            i = run_end(d, start, '`')
+            last.insert(i - start, start)
+        }
+    }
+    0
+}
+
+priv fn write_code(d: [u8], plain: bool, mut out: std.bytes.Bytes) {
+    if !plain { out.push_str("<code>") }
+    let a: u64 = 0
+    let b = d.len()
+    if b >= 2 && (d[0] == ' ' || d[0] == '\n') && (d[b - 1] == ' ' || d[b - 1] == '\n') {
+        let i: u64 = 0
+        while i < b && (d[i] == ' ' || d[i] == '\n') { i += 1 }
+        if i < b { a = 1; b -= 1 }
+    }
+    while a < b {
+        let end = d.find_byte(a, b, '\n')
+        escape(d[a..end], mut out)
+        if end < b { out.push_byte(' ') }
+        a = end + 1
+    }
+    if !plain { out.push_str("</code>") }
+}
+
+priv fn tokenize(d: [u8], first: u64, opts: Options, refs: Definitions, mut s: Inlines) {
+    let i = first
+    let inactive: u64 = 0
+    let exhausted: u8 = 0
+    while i < d.len() {
+        if i > first { i = special_at(d, i, opts.gfm) }
+        if i == d.len() { break }
+        let start = i
+        let c = d[i]
+        let kind: Inline = .Literal
+        i += 1
+        match c {
+            '"' | '>' => kind = .Char(c),
+            '&' => {
+                if entity(d, start) is .Some(e) {
+                    kind = .EntityRef(e)
+                    i = e.end
+                } else {
+                    kind = .Char('&')
+                }
+            },
+            '<' => {
+                if angle_link(d, start) is .Some(auto) {
+                    kind = .Auto(auto.kind)
+                    i = auto.end + 1
+                } else {
+                    let n = inline_html(d[start..], mut exhausted)
+                    if n == 0 {
+                        kind = .Char('<')
+                    } else {
+                        i = start + n
+                        kind = .Html
+                    }
+                }
+            },
+            '\\' => {
+                if i == d.len() { continue }
+                if d[i] == '\n' {
+                    kind = .Line(true)
+                } else if punct(d[i]) {
+                    kind = .Char(d[i])
+                } else {
+                    continue
+                }
+                i += 1
+            },
+            '\n' => {
+                kind = .Line(start >= 2 && d[start - 1] == ' ' && d[start - 2] == ' ')
+                while start > 0 && space(d[start - 1]) { start -= 1 }
+            },
+            '`' => {
+                i = run_end(d, i, c)
+                let n = i - start
+                let end = code_end(d, i, n, mut s.last_ticks)
+                if end == 0 { continue }
+                kind = .Code(n)
+                i = end
+            },
+            '*' | '_' | '~' => {
+                i = run_end(d, i, c)
+                if c == '~' && i - start > 2 { continue }
+                let mark = delimiter(d, start, i)
+                if !mark.opens && !mark.closes { continue }
+                kind = .Mark(s.marks.len())
+                s.marks.push(mark)
+            },
+            '!' | '[' => {
+                let open = if c == '!' { i } else { start }
+                if opts.gfm && (!refs.notes.is_empty() || s.track_deps) && begins(d[open..], "[^") {
+                    let end = note_label_end(d[open..])
+                    if end > 0 {
+                        let key = label_key(d[open + 2..open + end])
+                        if refs.note_index.lookup(key) is .Some(index) {
+                            if c == '!' { continue }
+                            i = open + end + 1
+                            s.tokens.push(Token { start, end: i, kind: .Note(index) })
+                            continue
+                        } else if s.track_deps && !key.is_empty() {
+                            s.missed_notes.push(move key)
+                        }
+                    }
+                }
+                if c == '!' {
+                    if i == d.len() || d[i] != '[' { continue }
+                    i += 1
+                }
+                s.stack.push(s.tokens.len())
+            },
+            ']' => {
+                let k = s.stack.pop() ?? continue
+                let open = s.tokens[k]
+                let image = d[open.start] == '!'
+                if !image && k < inactive { continue }
+                let .Some(target) = link_target(d, open.end, start, refs, mut s) else { continue }
+                // A short repeated reference can expand to an arbitrarily
+                // large URL and title. Leave excess uses as literal text.
+                if target.reference != NONE {
+                    let ref = refs.entries[target.reference]
+                    let cost = ref.url.len() + ref.title.len()
+                    if cost > s.ref_budget {
+                        s.budget_blocked = true
+                        continue
+                    }
+                    s.ref_budget -= cost
+                }
+                if !image { inactive = k + 1 }
+                let link = s.links.len()
+                s.links.push(Link { target, image })
+                s.tokens[k].kind = .Link(link)
+                kind = .End(link)
+                i = target.end
+            },
+            _ => continue
+        }
+        s.tokens.push(Token { start, end: i, kind })
+    }
+    s.stack.clear()
+    if !s.marks.is_empty() { resolve_marks(mut s) }
+}
+
+priv fn write_title(d: [u8], target: Target, refs: Definitions, mut buf: std.bytes.Bytes, mut out: std.bytes.Bytes) {
+    let title = target.title
+    if target.reference != NONE {
+        let text = refs.entries[target.reference].title
+        if text.is_empty() { return }
+        out.push_str(" title=\"")
+        escape(text, mut out)
+    } else {
+        if title.start == title.end { return }
+        buf.clear()
+        decode(d[title.start..title.end], mut buf)
+        out.push_str(" title=\"")
+        escape(buf, mut out)
+    }
+    out.push_byte('"')
+}
+
+priv fn write_href(url: [u8], image: bool, opts: Options, mut out: std.bytes.Bytes) -> bool {
+    if !opts.trusted && !allowed(url) { return false }
+    if image { out.push_str("<img src=\"") } else { out.push_str("<a href=\"") }
+    uri(url, mut out)
+    out.push_byte('"')
+    true
+}
+
+priv fn write_link(d: [u8], link: Link, refs: Definitions, opts: Options,
+                    mut buf: std.bytes.Bytes, mut out: std.bytes.Bytes) -> bool {
+    let t = link.target
+    let dest = d[t.url.start..t.url.end]
+    let ok = if t.reference != NONE {
+        write_href(refs.entries[t.reference].url, link.image, opts, mut out)
+    } else if dest.find_byte2(0, dest.len(), '&', '\\') == dest.len() {
+        write_href(dest, link.image, opts, mut out)
+    } else {
+        buf.clear()
+        decode(dest, mut buf)
+        write_href(buf, link.image, opts, mut out)
+    }
+    if !ok { return false }
+    if link.image {
+        out.push_str(" alt=\"")
+    } else {
+        write_title(d, t, refs, mut buf, mut out)
+        out.push_byte('>')
+    }
+    true
+}
+
+priv fn inlines(d: [u8], opts: Options, refs: Definitions, mut s: Inlines, mut out: std.bytes.Bytes) {
+    let first = special_at(d, 0, opts.gfm)
+    if first == d.len() {
+        let last = write_gap(d, opts.gfm, false, opts, mut s.decoded, mut out)
+        if s.paragraph_split != NONE && last < d.len() && space(d[last]) { s.paragraph_split = last }
+        return
+    }
+    tokenize(d, first, opts, refs, mut s)
+    let at: u64 = 0
+    let alt: u64 = 0
+    let anchors: u64 = 0
+    let needs_decode = false
+    for t in s.tokens {
+        let bare = opts.gfm && alt == 0 && anchors == 0
+        if bare {
+            // Bare addresses only occur in text, after links and emphasis
+            // have taken precedence. Join adjacent literal tokens first.
+            if t.kind is .Literal { continue }
+            if t.kind is .Mark(k) && s.marks[k].length == s.marks[k].free { continue }
+            if t.kind is .Char(_) | .EntityRef(_) {
+                needs_decode = true
+                continue
+            }
+        }
+        if at < t.start {
+            let _ = write_gap(d[at..t.start], bare, needs_decode, opts, mut s.decoded, mut out)
+        }
+        needs_decode = false
+        at = t.end
+        match t.kind {
+            .Literal => out.push_bytes(d[t.start..t.end]),
+            .Char(c) => escape_char(c, mut out),
+            .EntityRef(e) => write_entity(e, true, mut out),
+            .Code(n) => write_code(d[t.start + n..t.end - n], alt > 0, mut out),
+            .Html => {
+                if alt == 0 { raw_html(d[t.start..t.end], opts, mut out) }
+                else { escape(d[t.start..t.end], mut out) }
+            },
+            .Auto(kind) => {
+                write_auto(d[t.start + 1..t.end - 1], kind, alt > 0 || anchors > 0, opts, mut out)
+            },
+            .Line(hard) => {
+                if alt == 0 && hard { out.push_str("<br />") }
+                out.push_byte('\n')
+            },
+            .Mark(k) => write_mark(s.marks[k], s.pairs, alt > 0, mut out),
+            .Note(k) => {
+                if alt > 0 || anchors > 0 { escape(d[t.start..t.end], mut out) }
+                else {
+                    if s.track_deps { s.used_notes.push(k) }
+                    write_note_ref(refs.notes[k].id, k, mut s.notes, mut out)
+                }
+            },
+            .Link(k) => {
+                let link = s.links[k]
+                if alt == 0 {
+                    s.links[k].emitted = write_link(d, link, refs, opts, mut s.decoded, mut out)
+                }
+                if link.image { alt += 1 } else { anchors += 1 }
+            },
+            .End(k) => {
+                let link = s.links[k]
+                if link.image {
+                    alt -= 1
+                    if link.emitted {
+                        out.push_byte('"')
+                        write_title(d, link.target, refs, mut s.decoded, mut out)
+                        out.push_str(" />")
+                    }
+                } else {
+                    anchors -= 1
+                    if link.emitted { out.push_str("</a>") }
+                }
+            }
+        }
+    }
+    if at < d.len() { let _ = write_gap(d[at..], opts.gfm, needs_decode, opts, mut s.decoded, mut out) }
+    if s.paragraph_split != NONE { s.paragraph_split = inline_split(d, s) }
+    s.tokens.clear()
+    s.marks.clear()
+    s.pairs.clear()
+    s.links.clear()
+    if !s.last_ticks.is_empty() { s.last_ticks.clear() }
+}

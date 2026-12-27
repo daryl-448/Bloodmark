@@ -1,0 +1,123 @@
+namespace bloodmark.cli
+
+priv const USAGE: str = "Usage: bloodmark [--live] [--gfm] [--unsafe-html] [--] [FILE|-]\n\nRender Markdown as an HTML fragment. Reads stdin by default.\n  --live         Emit newline-delimited JSON byte patches for streaming stdin\n  --gfm          Enable tables, tasks, strikethrough, bare links and footnotes\n  --unsafe-html  Allow raw HTML and arbitrary URLs (trusted input only)\n"
+
+@derive(std.Json)
+priv struct Patch {
+    input_bytes: u64
+    keep_bytes: u64
+    html: str
+    done: bool
+}
+
+priv fn write_patch(patch: Patch) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = std.json.encode(patch)
+    // Valid JSON may contain these literals, but common line readers
+    // (including Node's readline) can treat them as record boundaries.
+    if line.contains("\u{85}") { line = line.replace("\u{85}", "\\u0085") }
+    if line.contains("\u{2028}") { line = line.replace("\u{2028}", "\\u2028") }
+    if line.contains("\u{2029}") { line = line.replace("\u{2029}", "\\u2029") }
+    line.push("\n")
+    std.sys.Stdio.write_out_no_sigpipe(line)?
+}
+
+priv fn emit(live: bloodmark.LiveRenderer, change: bloodmark.LiveUpdate, input_bytes: u64,
+             mut out: std.bytes.Bytes)
+        needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    out.clear()
+    live.write_patch(change, mut out)
+    write_patch(Patch { input_bytes, keep_bytes: change.keep_bytes(), html: out.to_str()?, done: false })?
+}
+
+priv fn stream(opts: bloodmark.Options, patches: bool) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let src = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    let renderer = bloodmark.Renderer.new(opts)
+    let live = bloodmark.LiveRenderer.new(opts)
+    let offset: u64 = 0
+    while std.sys.Stdio.read_in(mut src)? > 0 {
+        let n = std.bytes.utf8_safe_prefix_len(src, src.len())
+        let chunk = src.to_str_range(0, n) catch {
+            std.Malformed { at } => fail std.Malformed { at: offset + at }
+        }
+        if n == 0 { continue }
+        if patches {
+            let change = live.feed(chunk)
+            emit(live, change, offset + n, mut out)?
+        } else {
+            renderer.feed(chunk, mut out)
+            if !out.is_empty() {
+                std.sys.Stdio.write_out_no_sigpipe(out)?
+                out.clear()
+            }
+        }
+        src.consume(n)
+        offset += n
+    }
+    if !src.is_empty() { fail std.Malformed { at: offset } }
+    if patches {
+        let change = live.finish()
+        // Every prefix was already a complete preview. EOF promotes it
+        // without resending the last open block.
+        write_patch(Patch { input_bytes: offset, keep_bytes: change.stable_bytes, html: "", done: true })?
+    } else {
+        renderer.finish(mut out)
+        std.sys.Stdio.write_out_no_sigpipe(out)?
+    }
+}
+
+priv fn run() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env }
+        fails { std.sys.IoError, std.Malformed } {
+    let opts = bloodmark.Options {}
+    let file: Option<str> = .None
+    let flags = true
+    let patches = false
+    for arg in std.os.args() {
+        if flags && arg == "--" {
+            flags = false
+        } else if flags && (arg == "--help" || arg == "-h") {
+            std.sys.Stdio.write_out_no_sigpipe(USAGE)?
+            return 0
+        } else if flags && arg == "--live" {
+            patches = true
+        } else if flags && arg == "--gfm" {
+            opts.gfm = true
+        } else if flags && arg == "--unsafe-html" {
+            opts.trusted = true
+        } else if file.is_some() || (flags && arg.starts_with("-") && arg != "-") {
+            std.sys.Stdio.eprintln("Unexpected argument: $arg\n$USAGE")
+            return 2
+        } else {
+            file = .Some(arg.clone())
+        }
+    }
+    if file is .Some(path) && path != "-" {
+        let input = std.sys.Fs.read_text(path)?
+        let out = bloodmark.render(input, opts)
+        if patches {
+            write_patch(Patch { input_bytes: input.len(), keep_bytes: 0, html: move out, done: true })?
+        } else {
+            std.sys.Stdio.write_out_no_sigpipe(out)?
+        }
+    } else {
+        stream(opts, patches)?
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run() catch {
+            std.sys.IoError { kind: .BrokenPipe, .. } => 0,
+            std.sys.IoError { kind, path } => {
+                let message = kind.message()
+                std.sys.Stdio.eprintln("bloodmark: $path: $message")
+                1
+            },
+            std.Malformed { at } => {
+                std.sys.Stdio.eprintln("bloodmark: invalid UTF-8 at byte $at")
+                1
+            }
+        }
+    }
+}

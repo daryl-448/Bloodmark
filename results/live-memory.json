@@ -1,0 +1,213 @@
+{
+  "meta": {
+    "date": "2026-12-26T22:52:16.348Z",
+    "cpu": "AMD Ryzen 5 3600 6-Core Processor",
+    "os": "linux x64 7.2.14-arch1-1",
+    "affinity": "1",
+    "blood": "blood 0.0.23 (#304e45c1, store vintage #ce5d0f30)",
+    "flags": "--opt 3",
+    "cc": "cc (GCC) 16.2.1 20260810",
+    "cflags": "-O3 -march=x86-64-v3 -DNDEBUG",
+    "clang": "clang version 23.1.4",
+    "node": "v26.13.0",
+    "v8": "14.6.202.34-node.40",
+    "flowdown": "1a1bdbc1c19ecbb86d212914434cbb969047fb2a",
+    "md4c": "f9e5eb232b95b737373ae706648cb75bd259ed1a",
+    "samples": 7,
+    "measurement": "GNU time %M, fresh process, KiB"
+  },
+  "results": [
+    {
+      "name": "empty",
+      "dialect": "gfm",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bloodmark": {
+        "peakKiB": [
+          2388,
+          2324,
+          2324,
+          2388,
+          2384,
+          2388,
+          2388
+        ],
+        "outputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "outputBytes": 0,
+        "medianMiB": 2.33203125
+      },
+      "md4c": {
+        "peakKiB": [
+          1988,
+          1988,
+          1988,
+          2076,
+          1988,
+          2012,
+          1988
+        ],
+        "outputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "outputBytes": 0,
+        "medianMiB": 1.94140625
+      },
+      "flowdown": {
+        "peakKiB": [
+          94532,
+          93740,
+          93552,
+          94276,
+          95280,
+          92296,
+          94308
+        ],
+        "outputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "outputBytes": 0,
+        "medianMiB": 92.06640625
+      }
+    },
+    {
+      "name": "commonmark-spec",
+      "dialect": "commonmark",
+      "bytes": 205025,
+      "sha256": "257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80",
+      "bloodmark": {
+        "peakKiB": [
+          3412,
+          3284,
+          3412,
+          3284,
+          3412,
+          3348,
+          3220
+        ],
+        "outputSha256": "a1940dfab0df03b20947d464f9814f8f5c7a7bcb3f9247f186049dc5f3c9a429",
+        "outputBytes": 228446,
+        "medianMiB": 3.26953125
+      },
+      "md4c": {
+        "peakKiB": [
+          2780,
+          2780,
+          2716,
+          2716,
+          2780,
+          2716,
+          2780
+        ],
+        "outputSha256": "9e8e212ac6234344592fca48756b16adf6614ba885563345865f4497a8a3fb8d",
+        "outputBytes": 228928,
+        "medianMiB": 2.71484375
+      },
+      "flowdown": {
+        "peakKiB": [
+          101256,
+          103336,
+          100704,
+          103548,
+          102464,
+          101152,
+          102428
+        ],
+        "outputSha256": "a1940dfab0df03b20947d464f9814f8f5c7a7bcb3f9247f186049dc5f3c9a429",
+        "outputBytes": 228446,
+        "medianMiB": 100.02734375
+      }
+    },
+    {
+      "name": "mixed-1m",
+      "dialect": "gfm",
+      "bytes": 1040520,
+      "sha256": "33253d3d105e423d23dc112ca5c95f88e572538d9b7c7e496a813ed2c2e2799d",
+      "bloodmark": {
+        "peakKiB": [
+          7116,
+          7120,
+          7124,
+          7100,
+          7060,
+          7124,
+          7124
+        ],
+        "outputSha256": "eedb9ed5b706c467aede301c54ee55e1df4c875697f00cb77d8d0357529eca69",
+        "outputBytes": 1191216,
+        "medianMiB": 6.953125
+      },
+      "md4c": {
+        "peakKiB": [
+          4548,
+          4484,
+          4548,
+          4548,
+          4548,
+          4548,
+          4548
+        ],
+        "outputSha256": "a3a445b501a5890594231adbb112e346e9267be610476a1f9cb3dfc4b4b7ecfd",
+        "outputBytes": 1190696,
+        "medianMiB": 4.44140625
+      },
+      "flowdown": {
+        "peakKiB": [
+          124360,
+          123644,
+          123464,
+          122788,
+          123632,
+          124012,
+          122616
+        ],
+        "outputSha256": "eedb9ed5b706c467aede301c54ee55e1df4c875697f00cb77d8d0357529eca69",
+        "outputBytes": 1191216,
+        "medianMiB": 120.734375
+      }
+    },
+    {
+      "name": "inline-1m",
+      "dialect": "gfm",
+      "bytes": 1056000,
+      "sha256": "fad6864d2326858c9b5cacb08dd940a0c3e0e8424006e294258fde494ef7892a",
+      "bloodmark": {
+        "peakKiB": [
+          10428,
+          10420,
+          10424,
+          10428,
+          12296,
+          10420,
+          10364
+        ],
+        "outputSha256": "f80bec90a8699576fc5d012f6914713b2f15269be38236fecdaa4270a51cc2a4",
+        "outputBytes": 2376000,
+        "medianMiB": 10.1796875
+      },
+      "md4c": {
+        "peakKiB": [
+          5596,
+          5632,
+          5636,
+          5700,
+          7644,
+          5700,
+          7644
+        ],
+        "outputSha256": "f80bec90a8699576fc5d012f6914713b2f15269be38236fecdaa4270a51cc2a4",
+        "outputBytes": 2376000,
+        "medianMiB": 5.56640625
+      },
+      "flowdown": {
+        "peakKiB": [
+          210236,
+          211512,
+          205436,
+          212248,
+          210364,
+          214584,
+          213756
+        ],
+        "outputSha256": "f80bec90a8699576fc5d012f6914713b2f15269be38236fecdaa4270a51cc2a4",
+        "outputBytes": 2376000,
+        "medianMiB": 206.5546875
+      }
+    }
+  ]
+}

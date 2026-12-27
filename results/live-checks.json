@@ -1,0 +1,201 @@
+{
+  "native": {
+    "command": "BLOOD_NO_VERDICT_CACHE=1 make verify",
+    "log": [
+      "ok: check",
+      "ok: 0 lint findings",
+      "bloodmark.live renderer random chunking equals standalone render at every visible prefix (depth 0, Direct) vm",
+      "  pass cases=8",
+      "bloodmark.one scalar per chunk is equivalent to whole-document rendering (depth 0, Direct) vm",
+      "  pass cases=8",
+      "ok listed=0 picked=46 executed=46 passed=46 failed=0 skipped=0 refused=0",
+      "ℹ tests 8",
+      "ℹ suites 0",
+      "ℹ pass 8",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 218.563139",
+      "commonmark bloodmark 652/652 exact, 652/652 normalized",
+      "gfm bloodmark 24/24 exact, 24/24 normalized",
+      "gfm-full bloodmark 654/672 exact, 654/672 normalized",
+      "extensions bloodmark 26/29 exact, 29/29 normalized",
+      "bare bloodmark 31/31 exact, 31/31 normalized",
+      "md4c-core bloodmark 81/115 exact, 113/115 normalized",
+      "md4c-links bloodmark 19/31 exact, 20/31 normalized",
+      "md4c-extensions bloodmark 37/74 exact, 48/74 normalized",
+      "46963 two-chunk checks and both live views passed (GFM subset counted once)"
+    ],
+    "sanitizers": {
+      "asan": "ok listed=0 picked=44 executed=44 passed=44 failed=0 skipped=0 refused=0",
+      "ubsan": "ok listed=0 picked=44 executed=44 passed=44 failed=0 skipped=0 refused=0",
+      "guard": "ok listed=0 picked=44 executed=44 passed=44 failed=0 skipped=0 refused=0"
+    },
+    "vm": {
+      "suite": "live renderer random",
+      "engine": "vm",
+      "first": 10000,
+      "count": 10000,
+      "block": 100,
+      "completed": "2026-12-26 22:18:01 UTC"
+    },
+    "stress": {
+      "command": "FIRST_SEED=<first> SEEDS=<count> TRUSTED=<1 for trusted, 0 for safe> make stress TEST_ARGS=<flags>",
+      "probes": 62740674,
+      "runs": [
+        {
+          "policy": "trusted",
+          "first": 100000,
+          "count": 70000,
+          "flags": "--fences",
+          "prefixChecks": 24446048,
+          "log": [
+            "commonmark trusted 70000 documents from seed 100000 11982112 prefixes; no mismatches",
+            "commonmark trusted 5292 fence boundaries, 240912 prefixes; no mismatches",
+            "gfm trusted 70000 documents from seed 100000 11982112 prefixes; no mismatches",
+            "gfm trusted 5292 fence boundaries, 240912 prefixes; no mismatches"
+          ]
+        },
+        {
+          "policy": "safe",
+          "first": 170000,
+          "count": 70000,
+          "flags": "--fences",
+          "prefixChecks": 24453704,
+          "log": [
+            "commonmark safe 70000 documents from seed 170000 11985940 prefixes; no mismatches",
+            "commonmark safe 5292 fence boundaries, 240912 prefixes; no mismatches",
+            "gfm safe 70000 documents from seed 170000 11985940 prefixes; no mismatches",
+            "gfm safe 5292 fence boundaries, 240912 prefixes; no mismatches"
+          ]
+        },
+        {
+          "policy": "trusted",
+          "first": 7700,
+          "count": 8500,
+          "flags": "--paragraphs",
+          "prefixChecks": 6921812,
+          "log": [
+            "commonmark trusted 8500 paragraphs from seed 7700 3460906 prefixes; no mismatches",
+            "gfm trusted 8500 paragraphs from seed 7700 3460906 prefixes; no mismatches"
+          ]
+        },
+        {
+          "policy": "safe",
+          "first": 16200,
+          "count": 8500,
+          "flags": "--paragraphs",
+          "prefixChecks": 6919110,
+          "log": [
+            "commonmark safe 8500 paragraphs from seed 16200 3459555 prefixes; no mismatches",
+            "gfm safe 8500 paragraphs from seed 16200 3459555 prefixes; no mismatches"
+          ]
+        }
+      ]
+    }
+  },
+  "oracles": {
+    "description": "The additional trusted batch and DOM comparisons used saved artifacts from before incremental changes. Default reproduction uses the current one-shot compiler targets.",
+    "batchCases": "6d3e2f1f8c6d0c18ac58f0b1897970a8b5554b0de0afc834449b3bf8e4d3d566",
+    "batchWasm": "6f3743e845f5086b7d659bcdfc8fd1732e267dc97c18839452c11c9930aff216"
+  },
+  "wire": {
+    "live": [
+      "✔ every prefix, including retries and malformed input, is transactional (20.541911ms)",
+      "✔ independent mounts reuse the Wasm heap after warmup (72.88078ms)",
+      "✔ 100k reply: CLI, Wasm and batch agree at every update (1409.0713ms)",
+      "ℹ 5033 patches, 506565 suffix bytes, 116384 final bytes",
+      "ℹ tests 3",
+      "ℹ suites 0",
+      "ℹ pass 3",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 1507.506241"
+    ],
+    "compact": [
+      "✔ every prefix, including retries and malformed input, is transactional (24.361037ms)",
+      "✔ independent mounts reuse the Wasm heap after warmup (311.46895ms)",
+      "✔ 100k reply: CLI, Wasm and batch agree at every update (1456.99996ms)",
+      "ℹ 5033 patches, 506565 suffix bytes, 116384 final bytes",
+      "ℹ tests 3",
+      "ℹ suites 0",
+      "ℹ pass 3",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 1798.265351"
+    ],
+    "byteByByte": [
+      "gfm safe 774 single bytes 740 verified patches",
+      "gfm trusted 774 single bytes 740 verified patches",
+      "commonmark safe 774 single bytes 740 verified patches",
+      "commonmark trusted 774 single bytes 740 verified patches"
+    ],
+    "description": "Each 774-byte test includes a BOM, multibyte text, CRLF, a NUL, entities and Unicode separators. Writes stop to read the patch at every complete Unicode scalar."
+  },
+  "happyDOM": {
+    "live": [
+      "2100 seeded documents from 42774",
+      "1024 mixed edits and appends",
+      "14 long roots, 5920 DOM checks",
+      "1605 spec inputs, 46963 DOM checks",
+      "chat-5k token 1148 updates, 1149 DOM checks",
+      "chat-5k frame 258 updates, 259 DOM checks",
+      "answer-20k token 4412 updates, 4413 DOM checks",
+      "answer-20k frame 1001 updates, 1002 DOM checks",
+      "answer-20k line 343 updates, 344 DOM checks",
+      "forms-20k frame 1030 updates, 1031 DOM checks",
+      "math-20k frame 1007 updates, 1008 DOM checks",
+      "code-50k token 10763 updates, 10764 DOM checks",
+      "code-50k frame 2442 updates, 2443 DOM checks",
+      "table-20k frame 892 updates, 893 DOM checks",
+      "long-100k frame 5033 updates, 5034 DOM checks",
+      "crlf-20k frame 1021 updates, 1022 DOM checks",
+      "footnotes-20k frame 1052 updates, 1053 DOM checks",
+      "thread-30 frame 515 updates, 576 DOM checks",
+      "answer-10k frame 509 updates, 510 DOM checks",
+      "answer-40k frame 2007 updates, 2008 DOM checks",
+      "react-10k frame 508 updates, 509 DOM checks",
+      "react-40k frame 2011 updates, 2012 DOM checks",
+      "199784 single renders, 198332 DOM checks, 0 mismatches"
+    ],
+    "compact": [
+      "1000 seeded documents from 44874",
+      "1024 mixed edits and appends",
+      "14 long roots, 5920 DOM checks",
+      "1605 spec inputs, 46963 DOM checks",
+      "chat-5k token 1148 updates, 1149 DOM checks",
+      "chat-5k frame 258 updates, 259 DOM checks",
+      "answer-20k token 4412 updates, 4413 DOM checks",
+      "answer-20k frame 1001 updates, 1002 DOM checks",
+      "answer-20k line 343 updates, 344 DOM checks",
+      "forms-20k frame 1030 updates, 1031 DOM checks",
+      "math-20k frame 1007 updates, 1008 DOM checks",
+      "code-50k token 10763 updates, 10764 DOM checks",
+      "code-50k frame 2442 updates, 2443 DOM checks",
+      "table-20k frame 892 updates, 893 DOM checks",
+      "long-100k frame 5033 updates, 5034 DOM checks",
+      "crlf-20k frame 1021 updates, 1022 DOM checks",
+      "footnotes-20k frame 1052 updates, 1053 DOM checks",
+      "thread-30 frame 515 updates, 576 DOM checks",
+      "answer-10k frame 509 updates, 510 DOM checks",
+      "answer-40k frame 2007 updates, 2008 DOM checks",
+      "react-10k frame 508 updates, 509 DOM checks",
+      "react-40k frame 2011 updates, 2012 DOM checks",
+      "144362 single renders, 144010 DOM checks, 0 mismatches"
+    ]
+  },
+  "profiler": {
+    "apply8": "ALLOC: allocs 466  bytes 1.6MiB (3601.5 B/alloc)  buf-copies 0  runtime-sites=15  static-relocs=15",
+    "apply1": "HEAP LIVE (at exit): count 0  bytes 0B  peak 960.7KiB"
+  },
+  "downstream": [
+    "<h1>First</h1>",
+    "<p><a href=\"/target\">late</a></p>",
+    "<p>Read <a href=\"/guide\">this</a>.</p>"
+  ]
+}

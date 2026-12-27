@@ -1,0 +1,5 @@
+Package {
+    name: "bloodmark.web"
+    deps: [Dep { name: "bloodmark" }]
+    ffi: Ffi { symbols: ["preview", "state_size"] }
+}

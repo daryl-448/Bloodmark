@@ -1,0 +1,26 @@
+namespace bloodmark.timing
+
+// Render the entire document per iteration. Reading and reporting are outside the timer.
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let opts = bloodmark.Options { gfm: args[0] == "gfm", trusted: true }
+        let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        let rounds = std.num.parse_u64(args[1])?
+        let out = std.bytes.Bytes.with_capacity(input.len())
+        bloodmark.render_into(input, opts, mut out)
+        if rounds == 0 {
+            std.sys.Stdio.write_out(out.view_of())?
+            return
+        }
+        let total: u64 = 0
+        let start = std.perf.now_ns()
+        for _ in 0..rounds {
+            out.clear()
+            bloodmark.render_into(input, opts, mut out)
+            total += out.len().black_box()
+        }
+        let elapsed = std.perf.now_ns() - start
+        std.sys.Stdio.write_out("$elapsed $total\n")?
+    }
+}

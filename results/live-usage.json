@@ -1,0 +1,231 @@
+{
+  "wasm": "0f360c6b8999bfc40f2ec12ce2e4bce64b06e596bfd13c20b8c45041e1c6335e",
+  "stateBytes": 240,
+  "initialLinearBytes": 1114112,
+  "streams": [
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 23.388682000000472,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 198.32519499999862,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 15.270641999995746,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 122.80205100000228,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 15.830755000004615,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 127.53471200000536,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 14.963318999989951,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 112.51665399999683,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 14.7570280000009,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 109.33059100000423,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 14.484441000001425,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 109.90021800000545,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 14.829519999986587,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 110.74863599998571,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 14.20302700000866,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 105.94259300001295,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 14.291907000007086,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 108.17051300000594,
+      "linearBytes": 1376256
+    },
+    {
+      "calls": 5033,
+      "retries": 2,
+      "allocations": 14,
+      "owned": 0,
+      "peakOwned": 198896,
+      "previewMs": 15.57299800001556,
+      "actions": {
+        "replace": 215,
+        "text": 2662,
+        "splice": 48,
+        "keep": 35,
+        "editChildren": 701,
+        "codeText": 1302,
+        "suffix": 70,
+        "beforeNotes": 0,
+        "escapedText": 0
+      },
+      "instrumentedTotalMs": 116.15827899999522,
+      "linearBytes": 1376256
+    }
+  ],
+  "dom": {
+    "flowdown": {
+      "updates": 5033,
+      "changed": 4398,
+      "finalMatchesFresh": true,
+      "sha256": "17a99b22ce0503f019c2551e58e66bdd8c58579ab65e1edf53c59e5fa806d4bf"
+    },
+    "live": {
+      "updates": 5033,
+      "changed": 5033,
+      "finalMatchesFresh": true,
+      "sha256": "278a4b369b2fd299d76c6a0b0f9cdf877c3222164b6c14d96fe63536072d0632"
+    }
+  }
+}

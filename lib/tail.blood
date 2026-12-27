@@ -1,0 +1,152 @@
+namespace bloodmark
+
+// These extensions are shared by the owned renderer and the flat cursor.
+priv const CODE_END: str = "</code></pre>\n"
+
+// A non-indented top-level fence is verbatim until a closing marker.
+priv fn open_code(b: Blocks) -> bool {
+    b.frames.is_empty() && b.leaf.kind is .Fence && b.leaf.indent == 0
+        && b.leaf.start < b.text.len()
+}
+
+priv fn continues_code(mark: u8, width: u64, prior: [u8], delta: [u8]) -> bool {
+    let i: u64 = 0
+    while i < delta.len() {
+        i = delta.find_byte(i, delta.len(), mark)
+        if i == delta.len() { break }
+        let end = run_end(delta, i, mark)
+        // A run split between chunks may be longer than this one slice.
+        // All other short runs and nonblank suffixes are ordinary code.
+        if end - i < width && (i > 0 || prior.is_empty() || prior[prior.len() - 1] != mark) {
+            i = end
+            continue
+        }
+        let next = skip_space(delta, end)
+        if next < delta.len() && delta[next] != '\n' && delta[next] != '\r' {
+            i = end
+            continue
+        }
+        let j = i
+        while j > 0 && space(delta[j - 1]) { j -= 1 }
+        if j == 0 || delta[j - 1] == '\n' || delta[j - 1] == '\r' { return false }
+        i = end
+    }
+    true
+}
+
+// Keep the old escaped code except its final (possibly synthetic) LF.
+priv fn write_code_delta(delta: [u8], had_lf: bool, has_lf: bool, mut out: std.bytes.Bytes) -> bool {
+    if had_lf { out.push_byte('\n') }
+    let start: u64 = 0
+    while start < delta.len() {
+        let i = delta.find_byte2(start, delta.len(), '\r', 0)
+        escape(delta[start..i], mut out)
+        if i == delta.len() { break }
+        start = i + 1
+        if delta[i] == 0 { out.push_str("\u{fffd}") }
+        else {
+            out.push_byte('\n')
+            if start < delta.len() && delta[start] == '\n' { start += 1 }
+        }
+    }
+    if !has_lf { out.push_byte('\n') }
+    out.push_str(CODE_END)
+    start == 0
+}
+
+// A single-line paragraph starting with a letter cannot turn into a new
+// block until a physical line ending. Retain only fully resolved markup:
+// unmatched brackets, ticks, angle opens and delimiters can reach across
+// an arbitrary amount of later text.
+@derive(Copy)
+priv struct ParagraphMark {
+    input: u64 = 0
+    html: u64 = 0
+}
+
+priv fn inline_split(d: [u8], s: Inlines) -> u64 {
+    if s.tokens.is_empty() || !s.last_ticks.is_empty() { return 0 }
+    let last = s.tokens[s.tokens.len() - 1]
+    if last.end == d.len() || !(last.kind is .Code(_) | .Mark(_) | .End(_) | .Auto(_)) { return 0 }
+    let next = d[last.end]
+    if !space(next) && next != '.' && next != ',' && next != ';' && next != '?' { return 0 }
+    for m in s.marks { if m.free != 0 { return 0 } }
+    for t in s.tokens {
+        if t.kind is .Literal | .Char('<') { return 0 }
+    }
+    last.end
+}
+
+priv fn watch_paragraph(d: [u8]) -> bool {
+    d.len() >= 256 && std.text.is_ascii_alpha(d[0])
+        && d.find_byte3(0, d.len(), '\n', '\r', 0) == d.len()
+}
+
+priv fn mark_paragraph(d: [u8], html: [u8], mut s: Inlines) -> ParagraphMark {
+    let split = s.paragraph_split
+    s.paragraph_split = NONE
+    if split == NONE || split == 0 || !html.ends_with("</p>\n") { return ParagraphMark {} }
+    let body = html[..html.len() - "</p>\n".len()]
+    let raw = d[split..trim_end(d)]
+    // Both offsets meet at the end of an actual serialized child. Keep
+    // the following separator in the restart input for flanking rules.
+    if !body.ends_with(raw) || body.len() == raw.len() { return ParagraphMark {} }
+    let at = body.len() - raw.len()
+    if body[at - 1] != '>' { return ParagraphMark {} }
+    ParagraphMark { input: split, html: at }
+}
+
+priv fn extend_paragraph(d: [u8], opts: Options, refs: Definitions, mut s: Inlines,
+                         mut out: std.bytes.Bytes) -> ParagraphMark {
+    let base = out.len()
+    s.paragraph_split = 0
+    inlines(d[..trim_end(d)], opts, refs, mut s, mut out)
+    out.push_str("</p>\n")
+    mark_paragraph(d, out.view_range(base, out.len()), mut s)
+}
+
+// Only continue a literal word when it really ends the serialized leaf.
+priv fn closing(kind: u8) -> str {
+    match kind {
+        1 => "</p>\n",
+        2 => "</li>\n</ul>\n",
+        3 => "</li>\n</ol>\n",
+        4 => "</p>\n</blockquote>\n",
+        _ => ""
+    }
+}
+
+priv fn word_byte(c: u8) -> bool { c >= 128 || std.text.is_ascii_alnum(c) }
+
+priv fn plain_kind(line: [u8], html: [u8]) -> u8 {
+    if line.is_empty() || !word_byte(line[line.len() - 1]) { return 0 }
+    let i = line.len() - 1
+    while i > 0 && word_byte(line[i - 1]) { i -= 1 }
+    if i > 0 && !white(line[i - 1]) { return 0 }
+    for kind in 1..=4 {
+        let suffix = closing(kind.to_u8())
+        if html.ends_with(suffix) && html[..html.len() - suffix.len()].ends_with(line[i..]) {
+            return kind.to_u8()
+        }
+    }
+    0
+}
+
+// A space-separated literal cannot complete earlier delimiters. Never
+// accept syntax bytes, escape bytes, or a dot that might start a numbered
+// list or a www link. Spaces become visible only before another character.
+priv fn plain_end(line: [u8], from: u64, visible: u64) -> Option<u64> {
+    let end = visible
+    for i in from..line.len() {
+        let c = line[i]
+        if c == ' ' { continue }
+        if c == '.' {
+            if i == 0 || std.text.is_ascii_digit(line[i - 1])
+                || (i >= 3 && ascii_eq(line[i - 3..i], "www")) { return .None }
+        } else if !word_byte(c) && c != ',' && c != '?' && c != '!' && c != '-' && c != ';' {
+            return .None
+        }
+        end = i + 1
+    }
+    .Some(end)
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "bloodmark.cli"
+    src: "cli"
+    entry: "bloodmark.cli.main"
+    deps: [Dep { name: "bloodmark" }]
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "bloodmark.timing"
+    entry: "bloodmark.timing.main"
+    deps: [Dep { name: "bloodmark" }]
+}
